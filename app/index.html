@@ -98,6 +98,23 @@
   .prow .nm{flex:1;min-width:140px} .prow small{color:var(--text-dim)}
   #pjson{width:100%;height:46vh;background:#0F1318;border:1px solid var(--border);border-radius:6px;padding:8px;font:12px/1.5 var(--mono);resize:vertical}
   .err{color:#FF8B7A;font-size:12px;min-height:1.4em;white-space:pre-wrap}
+  .pm-top{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .pm-foot{position:sticky;bottom:-16px;background:var(--surface);padding:8px 0;border-top:1px solid var(--border)}
+  #pm-form{max-height:60vh;overflow:auto;padding-right:6px}
+  .fsec{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+  .fsec h4{margin:0 0 8px;font-size:13px;color:var(--accent)}
+  .fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 12px}
+  .fld{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--text-dim)}
+  .fld small{color:var(--text-faint)}
+  .fld input,.fld select,.fld textarea,.frow input,.frow select{background:#0F1318;border:1px solid var(--border);border-radius:5px;padding:4px 6px;color:var(--text);font:13px var(--sans);min-width:0}
+  .frow{display:grid;gap:6px;align-items:center;margin-bottom:6px}
+  .frow.jump{grid-template-columns:1.2fr 1fr 1fr auto}
+  .frow.tok{grid-template-columns:1.2fr 1.2fr 1.2fr auto}
+  .frow.mod{grid-template-columns:.8fr .7fr 1fr 2fr auto}
+  .frow.head{color:var(--text-faint);font-size:11px;margin-bottom:2px}
+  .icard{background:var(--surface-2);border-radius:8px;padding:10px;margin-bottom:10px}
+  .icard .fgrid{margin-bottom:8px}
+  .rawmod{color:var(--text-faint);font-size:12px}
 </style>
 
 <header>
@@ -120,10 +137,11 @@
   <h3>メーカー設定</h3>
   <div id="pm-list"></div>
   <div id="pm-edit" hidden>
-    <div class="note">メーカー定義（JSON）です。正規表現は文字列で書きます。保存するとすぐ使えます。</div>
-    <textarea id="pjson" spellcheck="false"></textarea>
+    <div class="pm-top"><span class="note" id="pm-modenote"></span><span class="sp"></span><button class="btn sm" id="pm-mode">JSONで編集（上級者向け）</button></div>
+    <div id="pm-form"></div>
+    <textarea id="pjson" spellcheck="false" hidden></textarea>
     <div class="err" id="perr"></div>
-    <button class="btn primary" id="pm-save">保存</button> <button class="btn" id="pm-cancel">戻る</button>
+    <div class="pm-foot"><button class="btn primary" id="pm-save">保存</button> <button class="btn" id="pm-cancel">戻る</button></div>
   </div>
   <div style="margin-top:12px"><button class="btn" id="pm-close">閉じる</button></div>
   <input type="file" id="pm-file" accept=".json,application/json" hidden>
@@ -277,9 +295,9 @@ const P_NACHI = {
   lineNo: { pad: 0, suffix: '' },
   posNote: '位置（ポーズ）は別のポーズファイルにあります（USE n で選択）。このアプリではまだ読めません。',
   lines: {
-    kinds: [{ kind: 'blank', re: '^\\s*$' }, { kind: 'comment', re: "^(?:REM\\b|')" }, { kind: 'label', re: '^\\*' }, { kind: 'motion', re: '^MOVEX\\b' }],
+    kinds: [{ kind: 'blank', re: '^\\s*$' }, { kind: 'comment', re: "^\\s*(?:REM\\b|')" }, { kind: 'label', re: '^\\s*\\*' }, { kind: 'motion', re: '^\\s*MOVEX\\b' }],
     labelDefs: ['^\\*(\\S+)'],
-    navs: [{ type: 'label', re: '(?:GOTO|GOSUB|THEN)\\s+\\*(\\S+)' }, { type: 'job', re: '^CALLP\\s+(\\d+)' }],
+    navs: [{ type: 'label', re: '(?:GOTO|GOSUB|THEN)\\s+\\*(\\S+)' }, { type: 'job', re: '^\\s*CALLP\\s+(\\d+)' }],
     posRefs: [{ prefix: 'P', re: '(?<![A-Za-z0-9=])P(\\d+)(?![\\w!%])', kinds: ['motion'] }]
   },
   hl: {
@@ -337,6 +355,54 @@ const BUILTIN_PROFILES = [P_FANUC, P_YASKAWA, P_NACHI];
 let USER_PROFILES = [];
 const allProfiles = () => BUILTIN_PROFILES.concat(USER_PROFILES);
 
+// ---------------- かんたん設定（フォーム）→ 定義 ----------------
+// 正規表現を書かなくても、よくある形（コメントの記号・ラベルの形・飛び先・位置番号・字下げ・色）を
+// 選ぶだけで定義を作れるようにする。p.form に入力を残し、そこから lines / hl / detect を作り直す。
+const FORM_CLS = [['', 'なし（色を付けない）'], ['c-mv', '移動'], ['c-do', '出力'], ['c-fl', '分岐・待ち・制御'], ['c-op', '演算・代入'], ['c-io', '入出力の信号'], ['c-var', '変数'], ['c-pos', '位置'], ['c-spd', '速度'], ['c-com', 'コメント']];
+const wordAlt = (list) => list.map((w) => reEsc(w) + (/^[A-Za-z0-9_]+$/.test(w) ? '\\b' : '')).join('|');
+function applyForm(p){
+  const f = p.form; if (!f) return p;
+  const L = (a) => (a || []).map((s) => String(s).trim()).filter(Boolean);
+  const ext = L(f.ext).map((s) => s.replace(/^\./, '')), comm = L(f.commentMarks), moves = L(f.moveWords);
+  const jumps = (f.jumps || []).filter((j) => (j.word || '').trim());
+  const ls = f.labelStyle || 'none', pfx = (f.posPrefix || '').trim();
+  p.structure = { type: 'plain', numberFromExt: ext.includes('数字') };   // 拡張子がプログラム番号のとき（CALL 30 → xxx.030）に番号で呼び出し先を探す
+  p.detect = { extRe: ext.length ? '^(?:' + ext.map((e) => (e === '数字' ? '\\d+' : reEsc(e))).join('|') + ')$' : '', headRe: (f.headText || '').trim() ? '^' + reEsc(f.headText.trim()) : '' };
+  const kinds = [{ kind: 'blank', re: '^\\s*$' }];
+  if (comm.length) kinds.push({ kind: 'comment', re: '^\\s*(?:' + wordAlt(comm) + ')' });
+  if (ls === 'star') kinds.push({ kind: 'label', re: '^\\s*\\*' });
+  if (ls === 'colon') kinds.push({ kind: 'label', re: '^\\s*[A-Za-z_]\\w*:' });
+  if (moves.length) kinds.push({ kind: 'motion', re: '^\\s*(?:' + wordAlt(moves) + ')' });
+  const posBody = f.posStyle === 'bracket' ? '\\[(\\d+)\\]' : '(\\d+)(?![\\w!%])';
+  const blk = { open: L(f.blockOpen), mid: L(f.blockMid), close: L(f.blockClose) };
+  p.lines = {
+    kinds,
+    labelDefs: ls === 'star' ? ['^\\*(\\S+)'] : ls === 'colon' ? ['^([A-Za-z_]\\w*):'] : [],
+    navs: jumps.map((j) => ({ type: j.to === 'program' ? 'job' : 'label', re: '(?:' + wordAlt([j.word.trim()]) + ')\\s+' + (j.to !== 'program' && j.style === 'star' ? '\\*' : '') + '(\\S+)' })),
+    posRefs: pfx ? [{ prefix: pfx.replace(/\W/g, '') || 'P', re: '(?<![A-Za-z0-9=])' + reEsc(pfx) + posBody, kinds: moves.length ? ['motion'] : null }] : []
+  };
+  if (blk.open.length || blk.mid.length || blk.close.length) {
+    const alt = (l) => '^(?:' + wordAlt(l) + ')';
+    p.lines.blocks = { open: blk.open.concat(blk.mid).length ? [alt(blk.open.concat(blk.mid))] : [], mid: blk.mid.length ? [alt(blk.mid)] : [], close: blk.close.length ? [alt(blk.close)] : [] };
+  }
+  const tokens = [];
+  if (pfx) tokens.push({ re: '(?<![A-Za-z0-9=])' + reEsc(pfx) + (f.posStyle === 'bracket' ? '\\[\\d+\\]' : '\\d+(?![\\w!%])'), cls: 'c-pos' });
+  for (const t of f.tokens || []) {
+    const letters = L(String(t.letters || '').split(/[,、，\s]+/)); if (!letters.length || !t.cls) continue;
+    if (t.style === 'kv') { tokens.push({ re: '(?<![A-Za-z0-9])(?:' + letters.map(reEsc).join('|') + ')=[^,\\s)]+', cls: t.cls }); continue; }
+    if (t.style === 'word') { tokens.push({ re: '(?<![A-Za-z0-9_])(?:' + letters.map(reEsc).join('|') + ')(?![A-Za-z0-9_])', cls: t.cls }); continue; }
+    const body = t.style === 'bracket' ? '\\[\\d+\\]' : t.style === 'typed' ? '\\d+[%!$]?' : '\\d+';
+    tokens.push({ re: '(?<![A-Za-z0-9])(?:' + letters.map(reEsc).join('|') + ')' + body + '(?![A-Za-z0-9])', cls: t.cls });
+  }
+  if (ls === 'star') tokens.push({ re: '\\*[A-Za-z_]\\w*', cls: 'c-fl' });
+  const trail = (f.trailMark || '').trim();
+  p.hl = { headRe: '^[A-Za-z_]+\\b', headClasses: moves.length ? [{ re: '^(?:' + moves.map(reEsc).join('|') + ')$', cls: 'c-mv' }] : [], headDefault: '',
+    kindClass: { comment: 'c-com', label: 'c-fl' }, trailRe: trail ? '\\s+' + reEsc(trail) + '.*$' : '', tokens };
+  p.posNote = f.posNote || '';
+  if (!p.lineNo) p.lineNo = { pad: 0, suffix: '' };
+  return p;
+}
+
 // ---------------- 定義の読み込み（正規表現を作っておく） ----------------
 const COMPILED = new WeakMap();
 function modRe(m){
@@ -357,7 +423,10 @@ function compile(p){
     blocks: bl ? { open: (bl.open || []).map((s) => rx(s)), mid: (bl.mid || []).map((s) => rx(s)), close: (bl.close || []).map((s) => rx(s)) } : null,
     rowClass: (L.rowClass || []).map((r) => ({ re: rx(r.re), cls: r.cls })),
     hl: {
-      head: H.headRe ? rx(H.headRe) : null, headKinds: H.headKinds || null, headClasses: (H.headClasses || []).map((h) => ({ re: rx(h.re), cls: h.cls })),
+      head: H.headRe ? rx(H.headRe) : null, headKinds: H.headKinds || null,
+      // 色の分類は、書いてある規則に続けて、命令の辞書の「色」（cls）からも作る
+      headClasses: (H.headClasses || []).map((h) => ({ re: rx(h.re), cls: h.cls })).concat(((p.dict && p.dict.instructions) || []).filter((i) => i.cls && (i.names || []).length)
+        .map((i) => ({ re: rx('^(?:' + i.names.map(reEsc).join('|') + ')$'), cls: i.cls }))),
       headDefault: H.headDefault || '', kindClass: H.kindClass || {}, trail: H.trailRe ? rx(H.trailRe) : null,
       tokens: (H.tokens || []).map((t) => ({ re: rx(t.re, 'g'), cls: t.cls }))
     },
@@ -553,12 +622,12 @@ function highlight(prog, text, ln){
   if (h.trail) { const m = t.match(h.trail); if (m) { tail = '<span class="c-com">' + esc(m[0]) + '</span>'; t = t.slice(0, m.index); } }
   let head = '', rest = t;
   if (h.head && (!h.headKinds || h.headKinds.includes(ln.kind))) {
-    const m = t.match(h.head);
+    const lead = t.match(/^[ \t]*/)[0], m = t.slice(lead.length).match(h.head);   // 行頭の空白・タブは先頭語に含めない
     if (m) {
       let cls = h.headDefault;
       for (const hc of h.headClasses) if (hc.re.test(m[0])) { cls = hc.cls; break; }
-      head = cls ? '<span class="' + cls + '">' + esc(m[0]) + '</span>' : esc(m[0]);
-      rest = t.slice(m[0].length);
+      head = esc(lead) + (cls ? '<span class="' + cls + '">' + esc(m[0]) + '</span>' : esc(m[0]));
+      rest = t.slice(lead.length + m[0].length);
     }
   }
   return head + spans(rest, h.tokens) + tail;
@@ -747,9 +816,98 @@ function pmList(){
     '<button class="btn sm" data-pm="dup" data-id="' + esc(p.id) + '">複製して編集</button>' + (p.builtin ? '' : '<button class="btn sm" data-pm="edit" data-id="' + esc(p.id) + '">編集</button>') +
     '<button class="btn sm" data-pm="export" data-id="' + esc(p.id) + '">書き出し</button>' + (p.builtin ? '' : '<button class="btn sm" data-pm="del" data-id="' + esc(p.id) + '">削除</button>') + '</div>';
   $('#pm-list').innerHTML = '<div class="plist">' + allProfiles().map(row).join('') + '</div><button class="btn" data-pm="new">新しいメーカーを作る</button> <button class="btn" data-pm="import">JSONを読み込む</button>' +
-    '<div class="note">メーカーごとの「命令の辞書」「付加命令」「色」「字下げ」「表示の切替」を、JSON の定義で持っています。最初から入っている定義は編集できないので、複製して使ってください。</div>';
+    '<div class="note">メーカーごとの「命令の辞書」「付加命令」「色」「字下げ」などを登録できます。最初から入っている定義は編集できないので、「複製して編集」で使ってください。新しく作る場合は「新しいメーカーを作る」から、入力欄に書くだけで登録できます。</div>';
 }
-function pmEdit(obj){ $('#pm-list').hidden = true; $('#pm-edit').hidden = false; $('#pjson').value = JSON.stringify(obj, null, 2); $('#perr').textContent = ''; }
+// ---- かんたん設定のフォーム ----
+let pmWork = null, pmMode = 'form';
+const getp = (o, path) => path.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
+function setp(o, path, v){ const ks = path.split('.'); let a = o; for (let i = 0; i < ks.length - 1; i++) a = a[ks[i]]; a[ks[ks.length - 1]] = v; }
+const splitList = (s) => s.split(/[,、，\s]+/).map((x) => x.trim()).filter(Boolean);
+
+function fld(label, path, o){
+  o = o || {}; const v = getp(pmWork, path); let ctl;
+  if (o.type === 'select') ctl = '<select data-b="' + path + '">' + o.choices.map(([val, lab]) => '<option value="' + esc(val) + '"' + (v === val ? ' selected' : '') + '>' + esc(lab) + '</option>').join('') + '</select>';
+  else ctl = '<input type="text" data-b="' + path + '"' + (o.list ? ' data-list="1"' : '') + ' value="' + esc(o.list ? (v || []).join(', ') : (v || '')) + '" placeholder="' + esc(o.ph || '') + '">';
+  return '<label class="fld"><span>' + esc(label) + '</span>' + ctl + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</label>';
+}
+const sel = (path, choices, bare) => { const v = getp(pmWork, path); return '<select data-b="' + path + '">' + choices.map(([val, lab]) => '<option value="' + esc(val) + '"' + (v === val ? ' selected' : '') + '>' + esc(lab) + '</option>').join('') + '</select>'; };
+const inp = (path, ph, list) => { const v = getp(pmWork, path); return '<input type="text" data-b="' + path + '"' + (list ? ' data-list="1"' : '') + ' value="' + esc(list ? (v || []).join(', ') : (v || '')) + '" placeholder="' + esc(ph || '') + '">'; };
+
+function pmFormHtml(){
+  const p = pmWork, f = p.form; let h = '';
+  h += '<div class="fsec"><h4>基本</h4><div class="fgrid">' + fld('メーカー名', 'name') + fld('タブに出す短い名前', 'badge') +
+    fld('内部の名前', 'id', { hint: '半角の英小文字・数字・- _ だけ' }) +
+    fld('画面の色合い', 'skin', { type: 'select', choices: [['plain', '標準（グレー）'], ['fanuc', 'FANUC風'], ['yaskawa', '安川風'], ['nachi', 'NACHI風']] }) + '</div></div>';
+  if (f) {
+    h += '<div class="fsec"><h4>ファイルの見つけ方</h4><div class="fgrid">' + fld('拡張子', 'form.ext', { list: 1, ph: 'xyz, 100', hint: '数字の拡張子（.100 など）は「数字」と書く' }) +
+      fld('先頭にある文字（任意）', 'form.headText', { ph: 'REM', hint: 'ファイルの最初がこの文字なら、このメーカーとみなす' }) + '</div></div>';
+    h += '<div class="fsec"><h4>コメント・ラベル</h4><div class="fgrid">' +
+      fld('コメント行の記号', 'form.commentMarks', { list: 1, ph: "REM, '", hint: 'この記号で始まる行をコメントにする' }) +
+      fld('行末コメントの記号', 'form.trailMark', { ph: "'", hint: '命令の後ろに付けるコメント。無ければ空欄' }) +
+      fld('ラベル（飛び先の目印）の書き方', 'form.labelStyle', { type: 'select', choices: [['star', '*名前'], ['colon', '名前:'], ['none', '使わない']] }) + '</div></div>';
+    h += '<div class="fsec"><h4>飛び先（GOTO・CALL など）</h4><div class="frow jump head"><span>命令の言葉</span><span>飛ぶ先</span><span>書き方</span><span></span></div>' +
+      (f.jumps || []).map((j, i) => '<div class="frow jump">' + inp('form.jumps.' + i + '.word', 'GOTO') + sel('form.jumps.' + i + '.to', [['label', 'ラベル'], ['program', '別のプログラム']]) +
+        sel('form.jumps.' + i + '.style', [['star', '*名前'], ['plain', '名前（番号）']]) + '<button class="btn sm" data-pf="jump-del" data-i="' + i + '">✕</button></div>').join('') +
+      '<button class="btn sm" data-pf="jump-add">＋ 飛び先を追加</button><div class="note">「IF 条件 THEN *ラベル」のように、言葉の後ろにラベルが付く形も同じ書き方で拾えます。</div></div>';
+    h += '<div class="fsec"><h4>移動命令と位置</h4><div class="fgrid">' + fld('移動命令の言葉', 'form.moveWords', { list: 1, ph: 'MOVEX', hint: '位置番号を拾い、色を付ける行になる' }) +
+      fld('位置番号の頭の文字', 'form.posPrefix', { ph: 'P', hint: '例：P11 の P。無ければ空欄' }) +
+      fld('位置番号の形', 'form.posStyle', { type: 'select', choices: [['plain', 'P11'], ['bracket', 'P[11]']] }) +
+      fld('位置データについての注記', 'form.posNote', { ph: '位置は別のファイルにあります' }) + '</div></div>';
+    h += '<div class="fsec"><h4>字下げ（IF や WHILE の中身を引っ込める）</h4><div class="fgrid">' + fld('始まりの言葉', 'form.blockOpen', { list: 1, ph: 'IF, WHILE' }) +
+      fld('途中の言葉（一度戻って、また引っ込める）', 'form.blockMid', { list: 1, ph: 'ELSE' }) + fld('終わりの言葉', 'form.blockClose', { list: 1, ph: 'ENDIF, ENDWHILE' }) + '</div></div>';
+    h += '<div class="fsec"><h4>色を付ける記号（信号・変数・言葉など）</h4><div class="frow tok head"><span>頭の文字（言葉）</span><span>色の分類</span><span>形</span><span></span></div>' +
+      (f.tokens || []).map((t, i) => '<div class="frow tok">' + inp('form.tokens.' + i + '.letters', 'I, O') + sel('form.tokens.' + i + '.cls', FORM_CLS.slice(1)) +
+        sel('form.tokens.' + i + '.style', [['n', '番号（I44）'], ['bracket', '[番号]（I[42]）'], ['typed', '番号＋型（V10%）'], ['kv', 'キー＝値（S=100）'], ['word', '言葉そのもの（THEN）']]) + '<button class="btn sm" data-pf="tok-del" data-i="' + i + '">✕</button></div>').join('') +
+      '<button class="btn sm" data-pf="tok-add">＋ 記号を追加</button></div>';
+  } else {
+    h += '<div class="fsec"><div class="note">この定義は上級者向けの書き方（JSON）で作られているため、ファイルの見つけ方・コメント・色分けのルールは「JSONで編集」で変えます。下の「命令の辞書」はここで編集できます。</div></div>';
+  }
+  const ins = (p.dict && p.dict.instructions) || [];
+  h += '<div class="fsec"><h4>命令の辞書（意味と付加命令）</h4>' + ins.map((d, i) => {
+    const b = 'dict.instructions.' + i;
+    return '<div class="icard"><div class="fgrid">' + fld('命令の言葉（複数ならカンマ区切り）', b + '.names', { list: 1, ph: 'MOVEX' }) +
+      fld('色の分類', b + '.cls', { type: 'select', choices: FORM_CLS }) + fld('名前', b + '.title', { ph: '移動命令' }) + fld('意味', b + '.desc', { ph: 'ロボットを動かす' }) + '</div>' +
+      ((d.mods || []).length ? '<div class="frow mod head"><span>付加命令の言葉</span><span>形</span><span>名前</span><span>意味</span><span></span></div>' : '') +
+      (d.mods || []).map((m, j) => {
+        const mb = b + '.mods.' + j;
+        if (m.re) return '<div class="frow mod"><span class="rawmod" style="grid-column:1/5">' + esc(m.label || '') + '　<i>（詳しい書き方で設定済み。JSONで変更）</i></span><button class="btn sm" data-pf="mod-del" data-i="' + i + '" data-j="' + j + '">✕</button></div>';
+        return '<div class="frow mod">' + (m.keys ? inp(mb + '.keys', 'A', 1) : inp(mb + '.key', 'A')) + sel(mb + '.kind', [['kv', 'キー＝値'], ['flag', '単独の言葉']]) + inp(mb + '.label', '名前') + inp(mb + '.desc', '意味') +
+          '<button class="btn sm" data-pf="mod-del" data-i="' + i + '" data-j="' + j + '">✕</button></div>';
+      }).join('') +
+      '<button class="btn sm" data-pf="mod-add" data-i="' + i + '">＋ 付加命令を追加</button> <button class="btn sm" data-pf="ins-del" data-i="' + i + '">この命令を削除</button></div>';
+  }).join('') + '<button class="btn sm" data-pf="ins-add">＋ 命令を追加</button></div>';
+  return h;
+}
+function pmRenderForm(){ const box = $('#pm-form'), top = box.scrollTop; box.innerHTML = pmFormHtml(); box.scrollTop = top; }
+
+function pmFormAction(act, i, j){
+  const d = pmWork.dict = pmWork.dict || { instructions: [] }; d.instructions = d.instructions || [];
+  const f = pmWork.form;
+  if (act === 'jump-add') f.jumps.push({ word: '', to: 'label', style: 'star' });
+  else if (act === 'jump-del') f.jumps.splice(i, 1);
+  else if (act === 'tok-add') f.tokens.push({ letters: '', cls: 'c-io', style: 'n' });
+  else if (act === 'tok-del') f.tokens.splice(i, 1);
+  else if (act === 'ins-add') d.instructions.push({ names: [], title: '', desc: '', cls: '', mods: [] });
+  else if (act === 'ins-del') d.instructions.splice(i, 1);
+  else if (act === 'mod-add') { d.instructions[i].mods = d.instructions[i].mods || []; d.instructions[i].mods.push({ key: '', kind: 'kv', label: '', desc: '' }); }
+  else if (act === 'mod-del') d.instructions[i].mods.splice(j, 1);
+  pmRenderForm();
+}
+
+function pmShow(mode){
+  pmMode = mode; const isJson = mode === 'json';
+  $('#pm-form').hidden = isJson; $('#pjson').hidden = !isJson;
+  $('#pm-mode').textContent = isJson ? 'フォームで編集' : 'JSONで編集（上級者向け）';
+  $('#pm-modenote').textContent = isJson ? 'メーカー定義のJSONです。正規表現は文字列で書きます。フォームで作った定義は、フォームに戻して保存するとルールが作り直されます。' : 'ここに入力するだけで、読み取りと色分けのルールが作られます。保存するとすぐ使えます。';
+  if (isJson) { const o = JSON.parse(JSON.stringify(pmWork)); if (o.form) applyForm(o); $('#pjson').value = JSON.stringify(o, null, 2); } else pmRenderForm();
+  $('#perr').textContent = '';
+}
+function pmEdit(obj){
+  pmWork = JSON.parse(JSON.stringify(obj));
+  if (pmWork.form) { const f = pmWork.form; f.jumps = f.jumps || []; f.tokens = f.tokens || []; }
+  pmWork.dict = pmWork.dict || { instructions: [] };
+  $('#pm-list').hidden = true; $('#pm-edit').hidden = false; pmShow('form');
+}
 function pmBack(){ $('#pm-edit').hidden = true; $('#pm-list').hidden = false; pmList(); }
 const stripBuiltin = (p) => { const o = JSON.parse(JSON.stringify(p)); delete o.builtin; return o; };
 function download(name, text){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
@@ -760,17 +918,21 @@ function pmAction(act, id){
   else if (act === 'edit') { editingId = id; pmEdit(stripBuiltin(find(id))); }
   else if (act === 'new') {
     editingId = null;
-    pmEdit({ id: 'my-maker', name: '新しいメーカー', badge: '新規', skin: 'plain', detect: { extRe: '^xyz$', headRe: '' }, structure: { type: 'plain' }, lineNo: { pad: 0, suffix: '' },
-      lines: { kinds: [{ kind: 'comment', re: "^'" }, { kind: 'label', re: '^\\*' }, { kind: 'motion', re: '^MOVE\\b' }], labelDefs: ['^\\*(\\S+)'], navs: [{ type: 'label', re: 'GOTO\\s+\\*(\\S+)' }], posRefs: [] },
-      hl: { headRe: '^[A-Z]+\\b', headClasses: [{ re: '^MOVE$', cls: 'c-mv' }], headDefault: 'c-op', kindClass: { comment: 'c-com' }, tokens: [] },
-      dict: { instructions: [{ names: ['MOVE'], title: '移動命令', desc: '', mods: [] }] } });
+    pmEdit(applyForm({ id: 'my-maker', name: '新しいメーカー', badge: '新規', skin: 'plain', structure: { type: 'plain' }, lineNo: { pad: 0, suffix: '' },
+      form: { ext: ['xyz'], headText: '', commentMarks: ["'", 'REM'], trailMark: "'", labelStyle: 'star',
+        jumps: [{ word: 'GOTO', to: 'label', style: 'star' }, { word: 'CALL', to: 'program', style: 'plain' }], moveWords: ['MOVE'], posPrefix: 'P', posStyle: 'plain', posNote: '',
+        blockOpen: [], blockMid: [], blockClose: [], tokens: [{ letters: 'I, O', cls: 'c-io', style: 'n' }, { letters: 'V', cls: 'c-var', style: 'typed' }] },
+      dict: { instructions: [{ names: ['MOVE'], title: '移動命令', desc: 'ロボットを動かす', cls: 'c-mv', mods: [{ keys: ['S'], kind: 'kv', label: 'S（速度）', desc: '移動の速度' }] },
+        { names: ['GOTO'], title: 'GOTO', desc: '*ラベル へ飛ぶ', cls: 'c-fl', mods: [] }] } }));
   } else if (act === 'export') download(id + '.tpn-maker.json', JSON.stringify(stripBuiltin(find(id)), null, 2));
   else if (act === 'del') { if (confirm('この定義を削除しますか？')) { USER_PROFILES = USER_PROFILES.filter((p) => p.id !== id); saveProfiles(); pmList(); } }
   else if (act === 'import') $('#pm-file').click();
 }
 function pmSave(){
   let obj;
-  try { obj = JSON.parse($('#pjson').value); } catch (e) { $('#perr').textContent = 'JSON として読めません：' + e.message; return; }
+  if (pmMode === 'json') { try { obj = JSON.parse($('#pjson').value); } catch (e) { $('#perr').textContent = 'JSON として読めません：' + e.message; return; } }
+  else { obj = JSON.parse(JSON.stringify(pmWork)); if (obj.form) applyForm(obj); }
+  (obj.dict && obj.dict.instructions || []).forEach((d) => { d.names = d.names || []; });
   const others = USER_PROFILES.filter((p) => p.id !== editingId);
   const errs = validateProfile(obj);
   if (others.some((p) => p.id === obj.id)) errs.push('id「' + obj.id + '」はもう使われています');
@@ -787,6 +949,11 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'pm-close') $('#pm').close();
   else if (t.id === 'pm-save') pmSave();
   else if (t.id === 'pm-cancel') pmBack();
+  else if (t.id === 'pm-mode') {
+    if (pmMode === 'form') pmShow('json');
+    else { try { const o = JSON.parse($('#pjson').value); pmWork = o; if (o.form) { o.form.jumps = o.form.jumps || []; o.form.tokens = o.form.tokens || []; } o.dict = o.dict || { instructions: [] }; pmShow('form'); } catch (err) { $('#perr').textContent = 'JSON として読めないので、フォームに戻せません：' + err.message; } }
+  }
+  else if (t.dataset && t.dataset.pf) pmFormAction(t.dataset.pf, +t.dataset.i, +t.dataset.j);
   else if (t.dataset && t.dataset.pm) pmAction(t.dataset.pm, t.dataset.id);
   else if (t.dataset && t.dataset.x != null) {
     const i = +t.dataset.x; state.progs.splice(i, 1); state.back = [];
@@ -797,6 +964,15 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('dblclick', (e) => { if (e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
 $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+// メーカー設定のフォーム：入力するたびに pmWork へ書き込む（再描画はしない）
+$('#pm-form').addEventListener('input', (e) => {
+  const b = e.target.dataset && e.target.dataset.b; if (!b || !pmWork) return;
+  setp(pmWork, b, e.target.dataset.list ? splitList(e.target.value) : e.target.value);
+});
+$('#pm-form').addEventListener('change', (e) => {
+  const b = e.target.dataset && e.target.dataset.b; if (!b || !pmWork) return;
+  setp(pmWork, b, e.target.dataset.list ? splitList(e.target.value) : e.target.value);
+});
 $('#pm-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; editingId = null; try { pmEdit(JSON.parse(await f.text())); } catch (err) { toast('JSON として読めません'); } });
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
