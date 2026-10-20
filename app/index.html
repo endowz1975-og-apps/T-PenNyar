@@ -8,6 +8,13 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<!-- URLを貼った時のプレビュー（LINE・Teams・Slack など） -->
+<meta property="og:type" content="website">
+<meta property="og:title" content="T-PenNyar">
+<meta property="og:description" content="FANUC・安川・NACHIのプログラムファイルを、教示操作盤みたいに表示します。ブラウザだけで動き、ファイルは外に送りません。">
+<meta property="og:url" content="https://t-pennyar.endowz1975.workers.dev/">
+<meta property="og:image" content="https://t-pennyar.endowz1975.workers.dev/icon-512.png">
+<meta name="twitter:card" content="summary">
 <style>
   :root{
     --bg:#14181D; --surface:#1D232B; --surface-2:#262E38; --surface-3:#2E3742;
@@ -130,7 +137,7 @@
   <section id="screen" class="empty"></section>
   <aside id="side"></aside>
 </main>
-<footer>T-PenNyar — MIT License / キー操作：↑↓ PageUp/PageDown Home End ・ Enter（JUMP・CALL先へ） ・ Esc（戻る）</footer>
+<footer>T-PenNyar — MIT License / キー操作：↑↓ PageUp/PageDown Home End ・ Enter（JUMP・CALL先へ） ・ Esc（戻る）<br>FANUC・安川電機・NACHI（不二越）は各社の商標または登録商標です。本アプリは各メーカーとは関係のない、個人が作ったツールです。読み込んだファイルはこのブラウザの中だけで処理し、外部には送りません。</footer>
 <div id="toast"></div>
 
 <dialog id="pm">
