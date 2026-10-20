@@ -145,6 +145,7 @@
   </div>
   <div style="margin-top:12px"><button class="btn" id="pm-close">閉じる</button></div>
   <input type="file" id="pm-file" accept=".json,application/json" hidden>
+  <input type="file" id="pm-sqfile" accept=".json,application/json" hidden>
 </dialog>
 
 <script>
@@ -372,6 +373,7 @@ function applyForm(p){
   const L = (a) => (a || []).map((s) => String(s).trim()).filter(Boolean);
   const ext = L(f.ext).map((s) => s.replace(/^\./, '')), comm = L(f.commentMarks), moves = L(f.moveWords);
   const jumps = (f.jumps || []).filter((j) => (j.word || '').trim());
+  const jsep = (w) => (/[:=]$/.test(w.trim()) ? '\\s*' : '\\s+');   // 「CALL JOB:」のように記号で終わる言葉は、後ろに空白なしで続く
   const ls = f.labelStyle || 'none', pfx = (f.posPrefix || '').trim();
   p.structure = { type: 'plain', numberFromExt: ext.includes('数字') };   // 拡張子がプログラム番号のとき（CALL 30 → xxx.030）に番号で呼び出し先を探す
   p.detect = { extRe: ext.length ? '^(?:' + ext.map((e) => (e === '数字' ? '\\d+' : reEsc(e))).join('|') + ')$' : '', headRe: (f.headText || '').trim() ? '^' + reEsc(f.headText.trim()) : '' };
@@ -385,7 +387,7 @@ function applyForm(p){
   p.lines = {
     kinds,
     labelDefs: ls === 'star' ? ['^\\*(\\S+)'] : ls === 'colon' ? ['^([A-Za-z_]\\w*):'] : [],
-    navs: jumps.map((j) => ({ type: j.to === 'program' ? 'job' : 'label', re: '(?:' + wordAlt([j.word.trim()]) + ')\\s+' + (j.to !== 'program' && j.style === 'star' ? '\\*' : '') + '(\\S+)' })),
+    navs: jumps.map((j) => ({ type: j.to === 'program' ? 'job' : 'label', re: '(?:' + wordAlt([j.word.trim()]) + ')' + jsep(j.word) + (j.to !== 'program' && j.style === 'star' ? '\\*' : '') + '(\\S+)' })),
     posRefs: pfx ? [{ prefix: pfx.replace(/\W/g, '') || 'P', re: '(?<![A-Za-z0-9=])' + reEsc(pfx) + posBody, kinds: moves.length ? ['motion'] : null }] : []
   };
   if (blk.open.length || blk.mid.length || blk.close.length) {
@@ -408,6 +410,53 @@ function applyForm(p){
   p.posNote = f.posNote || '';
   if (!p.lineNo) p.lineNo = { pad: 0, suffix: '' };
   return p;
+}
+
+// ---------------- SequenNyar のメーカー登録 → 読み取り用の定義 ----------------
+// SequenNyar の vendor（keywords / registers / categories）を、かんたん設定（form）と命令の辞書に直す。
+// 拡張子やコメントの記号のような「読み取り側だけで要る情報」は空のまま作るので、設定画面で足す。
+function fromSequenNyarVendor(v){
+  const kw = v.keywords || {}, S = (s) => String(s || '').trim();
+  const split = (s) => S(s).split(/[,、]/).map((x) => x.trim()).filter(Boolean);
+  const ph = S(kw.labelPlaceholder);
+  const labelStyle = ph.startsWith('*') ? 'star' : /^[A-Za-z_]\w*:$/.test(ph) ? 'colon' : 'none';
+  const jumps = [];
+  if (S(kw.jumpPrefix)) jumps.push({ word: S(kw.jumpPrefix), to: 'label', style: labelStyle === 'star' ? 'star' : 'plain' });
+  if (S(kw.callPrefix)) jumps.push({ word: S(kw.callPrefix), to: 'program', style: 'plain' });
+  if (S(kw.taskPrefix)) jumps.push({ word: S(kw.taskPrefix), to: 'program', style: 'plain' });
+  const pm = S(kw.movePosition).match(/^([A-Za-z]+)\s*(\[)?/);
+  // 変数・信号の書式（R[ ] や B000）から、色を付ける記号を作る
+  const groups = {};
+  const addTok = (placeholder, cls) => {
+    const m = S(placeholder).match(/^([A-Za-z]+)\s*(\[)?/); if (!m) return;
+    const style = m[2] ? 'bracket' : /\d/.test(S(placeholder)) ? 'n' : null; if (!style) return;
+    const key = style + '|' + cls; (groups[key] = groups[key] || { letters: [], cls, style }).letters.push(m[1]);
+  };
+  (v.registers || []).forEach((r) => addTok(r.placeholder, 'c-var'));
+  addTok(kw.hsOut, 'c-io'); addTok(kw.hsIn, 'c-io');
+  const tokens = Object.values(groups).map((g) => ({ letters: [...new Set(g.letters)].join(', '), cls: g.cls, style: g.style }));
+  const clsOf = (name) => /移動/.test(name) ? 'c-mv' : /入出力|出力|入力/.test(name) ? 'c-do' : /制御|分岐|待/.test(name) ? 'c-fl' : /演算/.test(name) ? 'c-op' : '';
+  const nameOf = (ins) => { const m = S(ins.value).match(/^[A-Za-z][A-Za-z0-9_#]*/); return m ? m[0] : S(ins.label); };
+  const bases = [], mods = [];
+  (v.categories || []).forEach((c) => {
+    if (c.kind === 'modifier') mods.push(c);
+    else (c.instructions || []).forEach((i) => bases.push({ cat: c.name || '', names: [nameOf(i)], title: S(i.label), desc: S(i.value), cls: clsOf(c.name || ''), mods: [] }));
+  });
+  const moveWords = split(kw.motionTypes);
+  moveWords.forEach((w) => { if (!bases.some((b) => b.names.includes(w))) bases.push({ cat: '移動命令', names: [w], title: w, desc: '移動命令', cls: 'c-mv', mods: [] }); });
+  // 付加命令：対象のカテゴリ（なければ移動命令）に取り付ける
+  mods.forEach((c) => (c.instructions || []).forEach((i) => {
+    const val = S(i.value), km = val.match(/^([A-Za-z+#]+)\s*=/), key = km ? km[1] : (val.match(/^[A-Za-z+#]+/) || [S(i.label)])[0];
+    const target = c.appliesToAll === false && (c.appliesTo || []).length ? bases.filter((b) => c.appliesTo.includes(b.cat)) : bases.filter((b) => /移動/.test(b.cat) || b.cls === 'c-mv');
+    (target.length ? target : bases).forEach((b) => b.mods.push({ key, kind: km ? 'kv' : 'flag', label: S(i.label), desc: val }));
+  }));
+  const id = 'sq-' + (S(v.id || v.name).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'maker');
+  return applyForm({
+    id, name: S(v.name) || id, badge: S(v.name) || id, skin: 'plain', structure: { type: 'plain' }, lineNo: { pad: 0, suffix: '' },
+    form: { ext: [], headText: '', commentMarks: [], trailMark: '', labelStyle, jumps, moveWords, posPrefix: pm ? pm[1] : '', posStyle: pm && pm[2] ? 'bracket' : 'plain', posNote: '',
+      blockOpen: [], blockMid: [], blockClose: [], tokens },
+    dict: { instructions: bases.map(({ cat, ...d }) => d) }, importedFrom: 'SequenNyar'
+  });
 }
 
 // ---------------- 定義の読み込み（正規表現を作っておく） ----------------
@@ -871,7 +920,7 @@ function pmList(){
   const row = (p) => '<div class="prow"><span class="nm"><b>' + esc(p.name) + '</b> <small>' + esc(p.id) + '・' + esc(p.structure.type) + (p.builtin ? '・最初から入っている定義' : '') + '</small></span>' +
     '<button class="btn sm" data-pm="dup" data-id="' + esc(p.id) + '">複製して編集</button>' + (p.builtin ? '' : '<button class="btn sm" data-pm="edit" data-id="' + esc(p.id) + '">編集</button>') +
     '<button class="btn sm" data-pm="export" data-id="' + esc(p.id) + '">書き出し</button>' + (p.builtin ? '' : '<button class="btn sm" data-pm="del" data-id="' + esc(p.id) + '">削除</button>') + '</div>';
-  $('#pm-list').innerHTML = '<div class="plist">' + allProfiles().map(row).join('') + '</div><button class="btn" data-pm="new">新しいメーカーを作る</button> <button class="btn" data-pm="import">JSONを読み込む</button>' +
+  $('#pm-list').innerHTML = '<div class="plist">' + allProfiles().map(row).join('') + '</div><button class="btn" data-pm="new">新しいメーカーを作る</button> <button class="btn" data-pm="import">JSONを読み込む</button> <button class="btn" data-pm="sqimport">SequenNyar のメーカー設定を読み込む</button>' +
     '<div class="note">メーカーごとの「命令の辞書」「付加命令」「色」「字下げ」などを登録できます。最初から入っている定義は編集できないので、「複製して編集」で使ってください。新しく作る場合は「新しいメーカーを作る」から、入力欄に書くだけで登録できます。</div>';
 }
 // ---- かんたん設定のフォーム ----
@@ -983,6 +1032,18 @@ function pmAction(act, id){
   } else if (act === 'export') download(id + '.tpn-maker.json', JSON.stringify(stripBuiltin(find(id)), null, 2));
   else if (act === 'del') { if (confirm('この定義を削除しますか？')) { USER_PROFILES = USER_PROFILES.filter((p) => p.id !== id); saveProfiles(); pmList(); } }
   else if (act === 'import') $('#pm-file').click();
+  else if (act === 'sqimport') $('#pm-sqfile').click();
+}
+// SequenNyar のメーカー設定（1社分 / 複数社の配列 / {vendors:[…]}）を読み込む
+function pmImportSequenNyar(obj){
+  const list = Array.isArray(obj) ? obj : Array.isArray(obj.vendors) ? obj.vendors : [obj];
+  const vs = list.filter((v) => v && typeof v === 'object' && (v.keywords || v.categories || v.registers));
+  if (!vs.length) return toast('SequenNyar のメーカー設定として読めませんでした');
+  const profs = vs.map(fromSequenNyarVendor);
+  if (profs.length === 1) { editingId = null; pmEdit(profs[0]); toast('読み込みました。拡張子・コメントの記号などを足して保存してください。'); return; }
+  const used = new Set(allProfiles().map((p) => p.id));
+  profs.forEach((p) => { let id = p.id, n = 2; while (used.has(id)) id = p.id + '-' + n++; p.id = id; used.add(id); USER_PROFILES.push(p); });
+  saveProfiles(); pmList(); toast(profs.length + ' 社分を読み込みました。「編集」で、拡張子・コメントの記号などを足してください。');
 }
 function pmSave(){
   let obj;
@@ -1029,6 +1090,7 @@ $('#pm-form').addEventListener('change', (e) => {
   const b = e.target.dataset && e.target.dataset.b; if (!b || !pmWork) return;
   setp(pmWork, b, e.target.dataset.list ? splitList(e.target.value) : e.target.value);
 });
+$('#pm-sqfile').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { pmImportSequenNyar(JSON.parse(await f.text())); } catch (err) { toast('JSON として読めません'); } });
 $('#pm-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; editingId = null; try { pmEdit(JSON.parse(await f.text())); } catch (err) { toast('JSON として読めません'); } });
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
