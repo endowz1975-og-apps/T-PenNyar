@@ -293,7 +293,14 @@ const P_NACHI = {
   detect: { extRe: '^\\d+$', headRe: '^(?:REM\\s+"|\\*Start)', notRe: '^\\[[A-Z_]+\\]|[\\x00-\\x08]' },
   structure: { type: 'plain', titleRe: '^REM\\s+"(.*)"\\s*$', numberFromExt: true },
   lineNo: { pad: 0, suffix: '' },
-  posNote: '位置（ポーズ）は別のポーズファイルにあります（USE n で選択）。このアプリではまだ読めません。',
+  posNote: '位置（ポーズ）は別のポーズファイル（例 MC20-01-P-A.001）にあります。一緒に開くと、ここに座標が出ます（USE n で選んだ番号のファイル）。',
+  // ポーズファイル：1行が1ポーズ。「番号 (X,Y,Z,ロール,ピッチ,ヨー), CONF=ijkl」。名前は プログラム名の末尾の前に -P を入れた形（MC20-01-A → MC20-01-P-A）
+  posFile: {
+    detectRe: '^\\s*\\d+\\s+\\(', lineRe: '^\\s*(\\d+)\\s+\\(([^)]*)\\)\\s*,?\\s*(?:CONF\\s*=\\s*(\\d+))?', nameRe: '^(.+?)-P(-[^.]*)?\\.(\\d+)$', useRe: '^\\s*USE\\s+(\\d+)',
+    labels: ['X', 'Y', 'Z', 'ロール', 'ピッチ', 'ヨー'], units: ['mm', 'mm', 'mm', 'deg', 'deg', 'deg']
+  },
+  // MOVEX に座標を直接書いた形（M1X は直交座標、M1J は各軸角度）。末尾の U はユーザ座標値
+  posInline: { re: '(?<![A-Za-z0-9_])\\(\\s*(-?[\\d.]+(?:\\s*,\\s*-?[\\d.]+){5,6})\\s*\\)(U?)', jointLabels: ['J1', 'J2', 'J3', 'J4', 'J5', 'J6', 'J7'] },
   lines: {
     kinds: [{ kind: 'blank', re: '^\\s*$' }, { kind: 'comment', re: "^\\s*(?:REM\\b|')" }, { kind: 'label', re: '^\\s*\\*' }, { kind: 'motion', re: '^\\s*MOVEX\\b' }],
     labelDefs: ['^\\*(\\S+)'],
@@ -430,6 +437,7 @@ function compile(p){
       headDefault: H.headDefault || '', kindClass: H.kindClass || {}, trail: H.trailRe ? rx(H.trailRe) : null,
       tokens: (H.tokens || []).map((t) => ({ re: rx(t.re, 'g'), cls: t.cls }))
     },
+    posFile: p.posFile ? { detect: rx(p.posFile.detectRe), line: rx(p.posFile.lineRe), name: rx(p.posFile.nameRe), use: rx(p.posFile.useRe || '^$') } : null,
     hide: D.hide ? { re: rx(D.hide.re, D.hide.flags || ''), kinds: D.hide.kinds || null } : null,
     replace: (D.replace || []).map((r) => ({ re: rx(r.re, r.flags || ''), to: r.to, only: r.only ? rx(r.only) : null, kinds: r.kinds || null })),
     translate: D.translate ? {
@@ -527,7 +535,38 @@ function parseProgram(text, fname, prof){
   const prog = type === 'fanuc-ls' ? readFanucLs(text, prof) : type === 'yaskawa-jbi' ? readYaskawaJbi(text) : readPlain(text, fname, prof);
   prog.prof = prof; prog.fname = fname; prog.struct = type;
   analyze(prog, prof);
+  const pf = compile(prof).posFile;
+  if (pf && pf.detect.test(text.replace(/^﻿/, '').slice(0, 300))) readPoseFile(prog, pf);
   return prog;
+}
+
+// ポーズファイル（位置データだけのファイル）。プログラムの P11 などを引くために取っておく
+function readPoseFile(prog, pf){
+  prog.isPose = true; prog.poseData = {};
+  for (const ln of prog.lines) {
+    const m = ln.text.match(pf.line); if (!m) continue;
+    prog.poseData[+m[1]] = { vals: m[2].split(',').map((s) => s.trim()), conf: m[3] || '' };
+  }
+  const nm = prog.fname.match(pf.name);
+  prog.poseBase = nm ? nm[1] + (nm[2] || '') : baseOf(prog.fname);
+  prog.moves = 0;
+}
+
+// コンフィグ「ijkl」の読み方（FDのロボット言語マニュアル MOVEX の CONF）
+function decodeConf(s){
+  if (!/^\d{4}$/.test(s)) return '';
+  return [['FLIP', 'NONFLIP'][+s[0]], ['ABOVE', 'BELOW'][+s[1]], ['LEFTY', 'RIGHTY'][+s[2]], ['±180未満', '0〜360度', '0〜-360度'][+s[3]]].filter(Boolean).join(' / ');
+}
+
+// プログラムの P番号 に対応するポーズを、読み込み済みのポーズファイルから探す
+function findPose(progs, prog, lineIndex, num){
+  const pf = prog.prof.posFile && compile(prog.prof).posFile; if (!pf || prog.isPose) return null;
+  let use = 1;
+  for (let i = lineIndex; i >= 0; i--) { const m = prog.lines[i].text.match(pf.use); if (m) { use = +m[1]; break; } }
+  const base = baseOf(prog.fname), cands = progs.filter((p) => p.isPose && p.poseBase === base);
+  if (!cands.length) return { none: true, use };
+  const pick = cands.find((p) => p.number === use) || cands[0];
+  return { file: pick.fname, use, pose: pick.poseData[num] || null, labels: prog.prof.posFile.labels, units: prog.prof.posFile.units };
 }
 
 // 行ごとの意味づけ（種類・ラベル・飛び先・位置番号・字下げ）
@@ -739,8 +778,24 @@ function posCard(p, ln){
         '</table><div class="note">パルス値のまま表示（度への換算は機種ごとの係数が必要なため未対応）</div></div>';
     }).join('');
   }
+  const pi = p.prof.posInline, im = pi && ln.kind === 'motion' && ln.text.match(new RegExp(pi.re));
+  if (im && !refs.length) {
+    const vals = im[1].split(',').map((s) => s.trim()), joint = /\bM\d?J\b/.test(ln.text), pf = p.prof.posFile || {};
+    const labels = joint ? pi.jointLabels : (pf.labels || []), units = joint ? [] : (pf.units || []);
+    return '<div class="card"><h2>座標（行に直接書かれた値）' + (im[2] ? '　ユーザ座標値' : '') + '</h2><div class="note">' + (joint ? '各軸角度（M…J）' : '直交座標（M…X）') + '</div><table class="pos">' +
+      vals.map((v, i) => '<tr><th>' + esc(labels[i] || String(i + 1)) + '</th><td>' + esc(v) + '</td><td>' + esc(units[i] || (joint ? 'deg' : '')) + '</td></tr>').join('') + '</table></div>';
+  }
   if (!refs.length) return '';
-  return '<div class="card"><h2>位置 ' + esc(refs.join(', ')) + '</h2><div class="note">' + esc(p.prof.posNote || 'このファイルには位置データがありません。') + '</div></div>';
+  const idx = p.lines.indexOf(ln);
+  return refs.map((k) => {
+    const num = +k.replace(/\D/g, ''), r = findPose(state.progs, p, idx, num);
+    if (!r || r.none) return '<div class="card"><h2>位置 ' + esc(k) + '</h2><div class="note">' + esc(p.prof.posNote || 'このファイルには位置データがありません。') + '</div></div>';
+    if (!r.pose) return '<div class="card"><h2>位置 ' + esc(k) + '</h2><div class="note warn">' + esc(r.file) + ' に ' + num + ' 番がありません。</div></div>';
+    const zero = r.pose.vals.every((v) => +v === 0), conf = decodeConf(r.pose.conf);
+    return '<div class="card"><h2>位置 ' + esc(k) + '</h2><div class="note">' + esc(r.file) + '（USE ' + r.use + '）</div>' + (zero ? '<div class="note warn">すべて 0 です（未教示の可能性）</div>' : '') +
+      '<table class="pos">' + r.pose.vals.map((v, i) => '<tr><th>' + esc(r.labels[i] || String(i + 1)) + '</th><td>' + esc(v) + '</td><td>' + esc(r.units[i] || '') + '</td></tr>').join('') + '</table>' +
+      (r.pose.conf ? '<div class="note">CONF=' + esc(r.pose.conf) + (conf ? '　' + esc(conf) : '') + '</div>' : '') + '</div>';
+  }).join('');
 }
 
 function fanucPosCard(p, key){
@@ -761,6 +816,7 @@ function renderSide(){
   if (p.group) info.push(['制御軸', p.group]);
   info.push(['文字コード', p.enc], ['行数', p.lines.length + '（移動 ' + p.moves + '）']);
   if (p.struct !== 'plain') info.push(['位置データ', Object.keys(p.pos).length + ' 点']);
+  if (p.isPose) info.push(['ポーズ', Object.keys(p.poseData).length + ' 点（対応するプログラム：' + p.poseBase + '.*）']);
   let nav = '';
   if (ln && ln.nav) nav = '<div class="card"><h2>この行の飛び先</h2><div>' + (ln.nav.type === 'label' ? 'ラベル ' : 'プログラム ') + esc(ln.nav.key) + '</div><div class="note">Enter（ダブルクリック）で移動</div></div>';
   let ex = '';
@@ -1112,6 +1168,11 @@ MOVEX A=1,AC=0,SM=0,M1X,P,P13,R=10.0,H=1,MS
 *End
 SET O31
 END
+`));
+  addProgram('SAMPLE-P-A.001', enc(`11  (500.000,0,400.000,180,0,0), CONF=0000
+12  (500.000,120.000,300.000,180,0,0), CONF=0000
+13  (500.000,-120.000,300.000,-175.5,2.25,10.5), CONF=1001
+16  (0,0,0,0,0,0), CONF=0000
 `));
   state.cur = state.progs.findIndex((p) => p.fname === 'SAMPLE_A.LS'); state.sel = 0; render();
 }
