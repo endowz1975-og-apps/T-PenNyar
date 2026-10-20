@@ -1,0 +1,15 @@
+{
+  "name": "T-PenNyar",
+  "short_name": "T-PenNyar",
+  "description": "FANUCの.LSと安川のJOB(.JBI)を読み込んで、教示操作盤みたいに表示します。",
+  "lang": "ja",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14181D",
+  "theme_color": "#14181D",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

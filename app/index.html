@@ -1,0 +1,611 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T-PenNyar</title>
+<meta name="description" content="FANUCの.LSと安川のJOB(.JBI)を読み込んで、教示操作盤みたいに表示します。ブラウザだけで動き、ファイルは外に送りません。">
+<meta name="theme-color" content="#14181D">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root{
+    --bg:#14181D; --surface:#1D232B; --surface-2:#262E38; --surface-3:#2E3742;
+    --border:#333D49; --text:#E8EDF2; --text-dim:#8B97A6; --text-faint:#5C6773;
+    --accent:#F0A93A; --accent-ink:#1A1204; --ok:#5BC38A;
+    --mono:"BIZ UDGothic","MS Gothic","Osaka-Mono",ui-monospace,Consolas,monospace;
+    --sans:system-ui,"Yu Gothic UI","Hiragino Sans","Meiryo",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 var(--sans);display:flex;flex-direction:column}
+  button,select{font:inherit;color:inherit}
+  header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+  h1{margin:0;font-size:18px;letter-spacing:.02em}
+  h1 small{font-weight:400;color:var(--text-dim);font-size:12px;margin-left:8px}
+  .sp{flex:1}
+  .btn{background:var(--surface-3);border:1px solid var(--border);border-radius:6px;padding:6px 12px;cursor:pointer}
+  .btn:hover{border-color:var(--text-dim)}
+  .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+  .opt{display:flex;align-items:center;gap:6px;color:var(--text-dim);font-size:12px}
+  .opt.off{opacity:.35}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+  .seg button{background:var(--surface-2);border:0;padding:4px 10px;cursor:pointer;color:var(--text-dim)}
+  .seg button.on{background:var(--accent);color:var(--accent-ink);font-weight:600}
+  #tabs{display:flex;gap:4px;padding:8px 16px 0;border-bottom:1px solid var(--border);overflow-x:auto;min-height:38px}
+  .tab{display:flex;align-items:center;gap:8px;padding:5px 10px;background:var(--surface);border:1px solid var(--border);border-bottom:0;border-radius:6px 6px 0 0;cursor:pointer;white-space:nowrap;color:var(--text-dim)}
+  .tab.on{background:var(--surface-3);color:var(--text)}
+  .tab .mk{font-size:10px;padding:0 5px;border-radius:3px;background:var(--surface-2);color:var(--text-dim)}
+  .tab .x{color:var(--text-faint);cursor:pointer;padding:0 2px}
+  .tab .x:hover{color:var(--text)}
+  main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px 16px}
+  @media (max-width:900px){main{grid-template-columns:1fr;grid-auto-rows:minmax(0,auto)} #screen{height:60vh}}
+  /* ---- 操作盤の画面 ---- */
+  #screen{display:flex;flex-direction:column;min-height:0;border-radius:8px;overflow:hidden;border:2px solid #000;
+    --sc-bg:#E8EEF3;--sc-fg:#10161C;--sc-bar:#1B3F8B;--sc-bar-fg:#fff;--sc-sel:#1E5FC0;--sc-sel-fg:#fff;--sc-no:#5A6B7C;
+    --c-mv:#0B4FA8;--c-fl:#9B2C8F;--c-io:#0B7A5A;--c-pos:#B25A00;--c-com:#6A7A89;--c-spd:#A0243B;
+    --c-do:#B3261E;--c-op:var(--sc-fg);--c-var:#7A3E9D;--c-step:#1B3F8B}
+  /* 安川スマートペンダント風（YRC1000）：白地・移動行は斜体・DOUT赤・フローは青緑・演算は青・変数は紫・コメント緑 */
+  #screen.yaskawa.smart{--sc-bg:#fff;--sc-fg:#161616;--sc-bar:#2B6CC4;--sc-sel:#DCEBFF;--sc-sel-fg:#111;--sc-no:#555;
+    --c-mv:#161616;--c-fl:#12A59A;--c-io:#161616;--c-pos:#161616;--c-com:#16A24A;--c-spd:#161616;--c-do:#D62828;--c-op:#1F3FBF;--c-var:#8A2BA0;--c-step:#1F5FD0}
+  .smart .c-mv,.smart .c-fl,.smart .c-op,.smart .c-do{font-weight:400}
+  .smart .row.k-motion .tx,.smart .row.k-jump .tx{font-style:italic}
+  .smart .row.k-motion .tx *,.smart .row.k-jump .tx *{color:#161616}
+  #screen.yaskawa{--sc-bg:#F2F2EE;--sc-bar:#2A2A2A;--sc-sel:#0E6B8A;--sc-no:#6B6B66}
+  #screen.empty{background:var(--surface);--sc-fg:var(--text)}
+  .bar{display:flex;justify-content:space-between;gap:12px;padding:4px 10px;background:var(--sc-bar);color:var(--sc-bar-fg);font:13px/1.4 var(--mono)}
+  #rows{flex:1;min-height:0;overflow:auto;background:var(--sc-bg);color:var(--sc-fg);outline:none;padding:4px 0}
+  .row{display:flex;font:14px/1.6 var(--mono);white-space:pre;padding-right:12px;cursor:default}
+  .row .no{flex:none;width:4.4ch;text-align:right;margin:0 8px 0 4px;color:var(--sc-no)}
+  .row .st{flex:none;width:5ch;color:var(--c-step)}
+  .c-do{color:var(--c-do);font-weight:700} .c-op{color:var(--c-op)} .c-var{color:var(--c-var)}
+  .row.sel{background:var(--sc-sel);color:var(--sc-sel-fg)}
+  .row.sel *{color:inherit !important}
+  .row.sel .no{color:var(--sc-sel-fg)}
+  .c-mv{color:var(--c-mv);font-weight:700} .c-fl{color:var(--c-fl);font-weight:700} .c-op{font-weight:700}
+  .c-io{color:var(--c-io)} .c-pos{color:var(--c-pos)} .c-com{color:var(--c-com)} .c-spd{color:var(--c-spd)}
+  .hint{padding:5px 10px;background:var(--sc-bar);color:#B8C4D2;font:12px/1.4 var(--sans)}
+  /* 空の時 */
+  #drop{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center;color:var(--text-dim)}
+  #drop b{color:var(--text);font-size:16px}
+  body.dragging #screen{outline:3px dashed var(--accent);outline-offset:-6px}
+  /* ---- 右の詳細 ---- */
+  #side{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
+  .card h2{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--text-dim);letter-spacing:.06em}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px}
+  .kv dt{color:var(--text-dim)} .kv dd{margin:0;word-break:break-all}
+  table.pos{border-collapse:collapse;width:100%;font:13px var(--mono)}
+  table.pos th{color:var(--text-dim);font-weight:400;text-align:left;padding:1px 6px 1px 0}
+  table.pos td{text-align:right;padding:1px 0 1px 6px}
+  .note{color:var(--text-faint);font-size:12px;margin-top:6px}
+  .warn{color:var(--accent)}
+  #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--surface-3);border:1px solid var(--accent);padding:8px 14px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;z-index:9}
+  #toast.on{opacity:1}
+  footer{padding:6px 16px;color:var(--text-faint);font-size:12px;border-top:1px solid var(--border)}
+</style>
+
+<header>
+  <h1>T-PenNyar<small>ロボットの教示ファイルを、操作盤みたいに眺める</small></h1>
+  <span class="sp"></span>
+  <label class="opt" id="optF">FANUC 表記
+    <span class="seg" id="segF"><button data-v="raw">原文</button><button data-v="en">英語</button></span>
+  </label>
+  <label class="opt" id="optY">安川 直線・円弧の速度
+    <span class="seg" id="segY"><button data-v="mms">mm/sec</button><button data-v="cmmin">cm/min</button></span>
+  </label>
+  <label class="opt" id="optM">安川 画面
+    <span class="seg" id="segM"><button data-v="norm">通常</button><button data-v="smart">スマート</button></span>
+  </label>
+  <label class="opt" id="optS">安川 ステップ番号
+    <span class="seg" id="segS"><button data-v="off">非表示</button><button data-v="on">表示</button></span>
+  </label>
+  <button class="btn primary" id="open">ファイルを開く</button>
+  <input type="file" id="file" multiple hidden accept=".ls,.LS,.jbi,.JBI,.job,.JOB,.txt">
+</header>
+<div id="tabs"></div>
+<main>
+  <section id="screen" class="empty">
+    <div id="drop">
+      <b>.LS（FANUC）や .JBI（安川）をここにドロップ</b>
+      <div>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div>
+      <div><button class="btn" id="sample">サンプルを見る</button></div>
+    </div>
+  </section>
+  <aside id="side"></aside>
+</main>
+<footer>T-PenNyar — MIT License / キー操作：↑↓ PageUp/PageDown Home End ・ Enter（JUMP・CALL先へ） ・ Esc（戻る）</footer>
+<div id="toast"></div>
+
+<script>
+/*PARSER_START*/
+// ============ 読み込み（画面に依存しない部分） ============
+function decodeBytes(buf){
+  const u8 = new Uint8Array(buf);
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(u8), enc: 'UTF-8' }; } catch (e) {}
+  return { text: new TextDecoder('shift_jis').decode(u8), enc: 'Shift-JIS' };
+}
+
+function parseAny(text, fname){
+  const head = text.replace(/^﻿/, '').trimStart();
+  if (head.startsWith('/JOB')) return parseYaskawa(text, fname);
+  if (head.startsWith('/PROG')) return parseFanuc(text, fname);
+  return null;
+}
+
+// ---- FANUC .LS ----
+const RE_F_LABEL = /^(?:ﾗﾍﾞﾙ|LBL)\[(\d+)/;
+const RE_F_JMP = /(?:ｼﾞｬﾝﾌﾟ|JMP)\s+(?:ﾗﾍﾞﾙ|LBL)\[(\d+)/;
+const RE_F_CALL = /(?:ﾖﾋﾞﾀﾞｼ|CALL)\s+([^\s;,()]+)/;
+const RE_F_POS = /(?<![ｦ-ﾟA-Za-z])(?:P|ｲﾁ)\[(\d+)/;
+
+function parseFanuc(text, fname){
+  const prog = { maker: 'fanuc', fname, name: '', comment: '', lines: [], pos: {}, labels: {}, moves: 0 };
+  let sec = '', cur = null;
+  const posLines = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const hm = raw.match(/^\/(\w+)\s*(.*)$/);
+    if (hm) { sec = hm[1].toUpperCase(); if (sec === 'PROG') prog.name = hm[2].trim(); continue; }
+    if (sec === 'ATTR') {
+      const m = raw.match(/^(?:Comment|COMMENT|ｺﾒﾝﾄ)\s*=\s*"?(.*?)"?\s*;?\s*$/);
+      if (m) prog.comment = m[1];
+    } else if (sec === 'MN') {
+      const m = raw.match(/^\s*(\d+):(.*)$/);
+      if (m) { cur = { no: +m[1], text: m[2].replace(/\s+$/, '') }; prog.lines.push(cur); }
+      else if (cur && raw.trim() !== '') cur.text += ' ' + raw.trim();
+    } else if (sec === 'POS') posLines.push(raw);
+  }
+  prog.lines.forEach((ln, i) => {
+    const t = ln.text, tr = t.trim();
+    if (/^!/.test(tr)) ln.kind = 'comment';
+    else if (tr === '' || tr === ';') ln.kind = 'blank';
+    else if (t[0] !== ' ') { ln.kind = 'motion'; prog.moves++; const m = t.match(RE_F_POS); if (m) ln.posRef = +m[1]; }
+    else ln.kind = 'normal';
+    if (ln.kind !== 'comment') {
+      const lb = tr.match(RE_F_LABEL); if (lb) prog.labels[lb[1]] = i;
+      const jm = t.match(RE_F_JMP), cm = t.match(RE_F_CALL);
+      if (jm) ln.nav = { type: 'label', key: jm[1] };
+      else if (cm) ln.nav = { type: 'job', key: cm[1] };
+    }
+  });
+  prog.pos = parseFanucPos(posLines.join('\n'));
+  return prog;
+}
+
+function parseFanucPos(txt){
+  const out = {};
+  const re = /([^\s\[\]{}]+)\[(\d+)(?::([^\]]*))?\]\s*\{([\s\S]*?)\}\s*;/g;
+  let m;
+  while ((m = re.exec(txt))) {
+    const parts = m[4].split(/\bGP(\d+)\s*:/);
+    const groups = [];
+    for (let i = 1; i < parts.length; i += 2) {
+      const g = parts[i + 1] || '';
+      const uf = g.match(/UF\s*:\s*(\w+)/), ut = g.match(/UT\s*:\s*(\w+)/), cf = g.match(/'([^']*)'/);
+      const vals = [];
+      for (const v of g.matchAll(/\b(X|Y|Z|W|P|R|E[1-3]|J[1-9])\s*=\s*(-?\d*\.?\d+)\s*(mm|deg)?/g)) vals.push([v[1], v[2], v[3] || '']);
+      groups.push({ gp: +parts[i], uf: uf ? uf[1] : '', ut: ut ? ut[1] : '', cfg: cf ? cf[1] : '', vals, uninit: !vals.length && /[*]{3,}/.test(g) });
+    }
+    out[+m[2]] = { idx: +m[2], comment: m[3] || '', groups };
+  }
+  return out;
+}
+
+// ---- 安川 .JBI ----
+function parseYaskawa(text, fname){
+  const prog = { maker: 'yaskawa', fname, name: '', comment: '', date: '', group: '', lines: [], pos: {}, labels: {}, moves: 0 };
+  let sec = '', tool = 0, user = null, ptype = '';
+  for (let raw of text.split(/\r?\n/)) {
+    const ln = raw.replace(/\s+$/, '');
+    if (ln === '/JOB') continue;
+    if (ln.startsWith('///')) {
+      const m = ln.match(/^\/\/\/(\w+)\s*(.*)$/); if (!m) continue;
+      const k = m[1], v = m[2];
+      if (sec === 'POS') { if (k === 'TOOL') tool = +v; else if (k === 'USER') user = +v; else if (k === 'POSTYPE') ptype = v; }
+      else if (sec === 'INST') { if (k === 'DATE') prog.date = v; else if (k === 'COMM') prog.comment = v; else if (k === 'GROUP1') prog.group = v; }
+      continue;
+    }
+    if (ln.startsWith('//')) { const m = ln.match(/^\/\/(\w+)\s*(.*)$/); if (m) { sec = m[1].toUpperCase(); if (sec === 'NAME') prog.name = m[2].trim(); } continue; }
+    if (sec === 'POS') {
+      const m = ln.match(/^([A-Z]+)(\d+)=(.*)$/);
+      if (m) prog.pos[m[1] + (+m[2])] = { prefix: m[1], idx: +m[2], vals: m[3].split(',').map(Number), tool, user, type: ptype };
+    } else if (sec === 'INST') {
+      if (ln === '') continue;
+      prog.lines.push({ no: prog.lines.length, text: ln });
+    }
+  }
+  prog.lines.forEach((ln, i) => {
+    const t = ln.text, w = t.match(/^[A-Z0-9]+/);
+    if (t.startsWith("'")) ln.kind = 'comment';
+    else if (t.startsWith('*')) { ln.kind = 'label'; prog.labels[t.slice(1).split(/\s/)[0]] = i; }
+    else if (w && /MOV/.test(w[0])) {
+      ln.kind = 'motion'; prog.moves++;
+      const refs = [];
+      for (const m of t.matchAll(/(?<![A-Z])(EC|BC|C)(\d{5})\b/g)) refs.push(m[1] + (+m[2]));
+      ln.posRefs = refs;
+      const c = refs.find((r) => /^C\d+$/.test(r)); if (c) ln.step = +c.slice(1);
+    } else ln.kind = 'normal';
+    if (ln.kind !== 'comment') {
+      const jm = t.match(/^JUMP\s+\*(\S+)/), cm = t.match(/^(?:JUMP|CALL)\s+JOB:(\S+)/);
+      if (jm) ln.nav = { type: 'label', key: jm[1] };
+      else if (cm) ln.nav = { type: 'job', key: cm[1] };
+    }
+  });
+  // IF / WHILE の中身を字下げする（ELSE・ELSEIF・END系は一段戻す）
+  let lv = 0;
+  for (const ln of prog.lines) {
+    const w = (ln.text.match(/^[A-Z]+/) || [''])[0];
+    if (/^(ENDIF|ENDWHILE|ELSE|ELSEIF|ELSEIFEXP)$/.test(w)) lv = Math.max(0, lv - 1);
+    ln.indent = lv;
+    if (/^(IFTHEN|IFTHENEXP|ELSE|ELSEIF|ELSEIFEXP|WHILE|WHILEEXP)$/.test(w)) lv++;
+  }
+  return prog;
+}
+
+// ---- 表示用の変換 ----
+const JP2EN = [['ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ', 'JMP LBL'], ['ｲﾁｷﾞﾒ', 'FINE'], ['ﾅﾒﾗｶ', 'CNT'], ['ｶｸｼﾞｸ', 'J'], ['ﾁｮｸｾﾝ', 'L'], ['ｴﾝｺ', 'C'], ['ｲﾁﾚｼﾞ', 'PR'], ['ｲﾁ', 'P'],
+  ['ﾗﾍﾞﾙ', 'LBL'], ['ﾖﾋﾞﾀﾞｼ', 'CALL'], ['ﾓｼ', 'IF'], ['ｼｭｳﾘｮｳ', 'END'], ['ｶﾂ', 'AND'], ['ｵﾝ', 'ON'], ['ｵﾌ', 'OFF'], ['ﾚｼﾞ', 'R']]
+  .map(([a, b]) => [new RegExp('(?<![ｦ-ﾟ])' + a + '(?![ｦ-ﾟ])', 'g'), b]);
+
+function toEnglish(t){
+  if (/^\s*!/.test(t)) return t;
+  return t.split(/(\[[^\]]*\]|'[^']*')/).map((seg, i) => i % 2 ? seg : JP2EN.reduce((s, [re, en]) => s.replace(re, en), seg)).join('');
+}
+
+// 安川：ファイルの V= は常に mm/sec。操作盤が cm/min 表示のときは ×6
+function yaskawaSpeed(t, unit){
+  if (unit !== 'cmmin' || !/^[A-Z]*MOV/.test(t)) return t;
+  return t.replace(/\bV=(\d+(?:\.\d+)?)/, (m, v) => 'V=' + Math.round(parseFloat(v) * 6));
+}
+
+// 安川：JOBの IFTHEN 式 → 操作盤の「IF (式) THEN」の形
+function yaskawaDisplay(t){
+  const m = t.match(/^(IFTHEN|IFTHENEXP|ELSEIF|ELSEIFEXP|WHILE|WHILEEXP)\s+(.*)$/);
+  if (!m) return t;
+  const parts = m[2].split(/\s+(OREXP|ANDEXP)\s+/);
+  let ex = '';
+  for (let i = 0; i < parts.length; i += 2) ex += (i ? ' ' + (parts[i - 1] === 'OREXP' ? 'OR' : 'AND') + ' ' : '') + '(' + parts[i] + ')';
+  const kw = m[1].startsWith('IF') ? 'IF' : m[1].startsWith('ELSEIF') ? 'ELSEIF' : 'WHILE';
+  return kw + ' ' + ex + (kw === 'WHILE' ? '' : ' THEN');
+}
+
+function normName(s){ return String(s).normalize('NFKC').toLowerCase().replace(/\.(ls|jbi|job|tp)$/, ''); }
+/*PARSER_END*/
+
+// ============ 画面 ============
+const $ = (s) => document.querySelector(s);
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const state = { progs: [], cur: -1, sel: 0, back: [], opts: { fx: 'raw', yv: 'mms', ys: 'off', ym: 'norm' } };
+try { Object.assign(state.opts, JSON.parse(localStorage.getItem('tpn-opts') || '{}')); } catch (e) {}
+const saveOpts = () => { try { localStorage.setItem('tpn-opts', JSON.stringify(state.opts)); } catch (e) {} };
+const curProg = () => state.progs[state.cur];
+
+let toastT;
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
+
+// ---- 色付け ----
+const NK = '(?<![A-Za-z0-9ｦ-ﾟ])';
+const RE_HF = new RegExp(NK + '(?:' + [
+  '((?:DI|DO|RI|RO|GI|GO|AI|AO|SI|SO|UI|UO|WI|WO)\\[[^\\]]*\\])',
+  '((?:ｲﾁﾚｼﾞ|ｲﾁ|PR|P|ﾋﾞｼﾞｮﾝﾚｼﾞ|ﾚｼﾞ|R)\\[[^\\]]*\\])',
+  '((?:ﾗﾍﾞﾙ|LBL)\\[[^\\]]*\\])',
+  '((?:ｼﾞｬﾝﾌﾟ|JMP|ﾖﾋﾞﾀﾞｼ|CALL|ﾓｼ|IF|ｼｭｳﾘｮｳ|END|ｶﾂ|AND|ELSE|THEN|SELECT|WAIT|FOR|ENDFOR|ｲﾁｷﾞﾒ|FINE|ﾅﾒﾗｶ\\d+|CNT\\d+)(?![A-Za-z0-9ｦ-ﾟ]))',
+  '(-?\\d+(?:\\.\\d+)?(?:mm/sec|deg/sec|cm/min|inch/min|sec|%))'
+].join('|') + ')', 'g');
+const CLS_HF = [null, 'c-io', 'c-pos', 'c-fl', 'c-fl', 'c-spd'];
+
+function hlFanuc(t, ln){
+  if (ln.kind === 'comment') return '<span class="c-com">' + esc(t) + '</span>';
+  let head = '', rest = t;
+  if (ln.kind === 'motion') { const m = t.match(/^\S+/); head = '<span class="c-mv">' + esc(m[0]) + '</span>'; rest = t.slice(m[0].length); }
+  return head + esc(rest).replace(RE_HF, (m, ...g) => { for (let i = 0; i < 5; i++) if (g[i] !== undefined) return '<span class="' + ['c-io', 'c-pos', 'c-fl', 'c-fl', 'c-spd'][i] + '">' + m + '</span>'; return m; });
+}
+
+const RE_HY = new RegExp([
+  '((?:IN|OT|OG|OGH|IG|IGH|UI|UO)#\\(\\d+\\))',
+  '((?<![A-Z])(?:EC|BC|C)\\d{5}\\b)',
+  '(JOB:\\S+|\\*\\S+)',
+  '(\\bVJ?=[\\d.]+)',
+  '((?<![A-Za-z#])(?:L[IBDRSP]|G[IBDR]|[IBDRSP])\\d{3,5}\\b)',
+  '(\\b(?:THEN|OR|AND)\\b)'
+].join('|'), 'g');
+const CLS_HY = ['c-io', 'c-pos', 'c-fl', 'c-spd', 'c-var', 'c-fl'];
+
+function hlYaskawa(t, ln){
+  if (ln.kind === 'comment') return '<span class="c-com">' + esc(t) + '</span>';
+  if (ln.kind === 'label') return '<span class="c-fl">' + esc(t) + '</span>';
+  let tail = '';
+  const cm = t.match(/\s+\/\/.*$/);
+  if (cm) { tail = '<span class="c-com">' + esc(cm[0]) + '</span>'; t = t.slice(0, cm.index); }
+  const w = t.match(/^[A-Z0-9]+/);
+  let head = '', rest = t;
+  if (w) {
+    const k = /MOV/.test(w[0]) ? 'c-mv' : /^(DOUT|DIN|PULSE|AOUT|AIN)$/.test(w[0]) ? 'c-do'
+      : /^(JUMP|CALL|RET|END|NOP|PAUSE|TIMER|WAIT|IF|IFTHEN|ELSE|ELSEIF|ENDIF|SWITCH|CASE|ENDCASE|WHILE|ENDWHILE)$/.test(w[0]) ? 'c-fl' : 'c-op';
+    head = '<span class="' + k + '">' + esc(w[0]) + '</span>'; rest = t.slice(w[0].length);
+  }
+  return head + esc(rest).replace(RE_HY, (m, ...g) => { for (let i = 0; i < 6; i++) if (g[i] !== undefined) return '<span class="' + CLS_HY[i] + '">' + m + '</span>'; return m; }) + tail;
+}
+
+function dispText(p, ln){
+  if (p.maker === 'fanuc') return state.opts.fx === 'en' ? toEnglish(ln.text) : ln.text;
+  // 操作盤では位置番号（C00001・EC・BC）は命令行に出ない。中身は右の詳細に出す
+  let t = ln.kind === 'motion' ? ln.text.replace(/\s+(?:EC|BC|C)\d{5}\b/g, '') : ln.text;
+  if (ln.kind === 'comment' && state.opts.ym === 'smart') t = '//' + t.slice(1);   // スマートペンダントはコメント行を // で出す
+  return yaskawaSpeed(yaskawaDisplay(t), state.opts.yv);
+}
+
+// ---- 描画 ----
+function renderTabs(){
+  $('#tabs').innerHTML = state.progs.map((p, i) =>
+    '<div class="tab' + (i === state.cur ? ' on' : '') + '" data-i="' + i + '"><span class="mk">' + (p.maker === 'fanuc' ? 'FANUC' : '安川') + '</span>' +
+    esc(p.name || p.fname) + '<span class="x" data-x="' + i + '">×</span></div>').join('');
+}
+
+function renderOpts(){
+  const p = curProg();
+  $('#optF').classList.toggle('off', !!p && p.maker !== 'fanuc');
+  $('#optY').classList.toggle('off', !!p && p.maker !== 'yaskawa');
+  $('#optS').classList.toggle('off', !!p && p.maker !== 'yaskawa');
+  $('#optM').classList.toggle('off', !!p && p.maker !== 'yaskawa');
+  document.querySelectorAll('#segM button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.opts.ym));
+  document.querySelectorAll('#segS button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.opts.ys));
+  document.querySelectorAll('#segF button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.opts.fx));
+  document.querySelectorAll('#segY button').forEach((b) => b.classList.toggle('on', b.dataset.v === state.opts.yv));
+}
+
+function rowHtml(p, ln, i){
+  const t = dispText(p, ln);
+  const no = p.maker === 'fanuc' ? ln.no + ':' : String(ln.no).padStart(4, '0');
+  const st = p.maker === 'yaskawa' && state.opts.ys === 'on' ? '<span class="st">' + (ln.step != null ? '[' + String(ln.step).padStart(2, ' ') + ']' : '') + '</span>' : '';
+  const ind = p.maker === 'yaskawa' ? '  '.repeat(ln.indent || 0) : '';
+  const body = p.maker === 'fanuc' ? hlFanuc(t, ln) : hlYaskawa(t, ln);
+  const jp = p.maker === 'yaskawa' && /^JUMP\b/.test(ln.text) ? ' k-jump' : '';
+  return '<div class="row k-' + ln.kind + jp + (i === state.sel ? ' sel' : '') + '" data-i="' + i + '"><span class="no">' + no + '</span>' + st + '<span class="tx">' + ind + body + '</span></div>';
+}
+
+function renderScreen(){
+  const p = curProg(), scr = $('#screen');
+  if (!p) {
+    scr.className = 'empty';
+    scr.innerHTML = '<div id="drop"><b>.LS（FANUC）や .JBI（安川）をここにドロップ</b><div>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
+    return;
+  }
+  scr.className = p.maker + (p.maker === 'yaskawa' && state.opts.ym === 'smart' ? ' smart' : '');
+  const unit = p.maker === 'yaskawa' ? '　V: ' + (state.opts.yv === 'cmmin' ? 'cm/min' : 'mm/sec') : '';
+  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' +
+    '<div id="rows" tabindex="0">' + p.lines.map((ln, i) => rowHtml(p, ln, i)).join('') + '</div>' +
+    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + unit + '</div>';
+  setSel(state.sel, true);
+  $('#rows').focus({ preventScroll: true });
+}
+
+function setSel(i, scroll){
+  const p = curProg(); if (!p || !p.lines.length) return;
+  i = Math.max(0, Math.min(p.lines.length - 1, i));
+  const rows = $('#rows'); if (!rows) return;
+  const old = rows.querySelector('.row.sel'); if (old) old.classList.remove('sel');
+  state.sel = i;
+  const el = rows.children[i]; el.classList.add('sel');
+  if (scroll) { const t = el.offsetTop, h = el.offsetHeight; if (t < rows.scrollTop + h) rows.scrollTop = t - h * 2; else if (t + h > rows.scrollTop + rows.clientHeight - h) rows.scrollTop = t + h * 3 - rows.clientHeight; }
+  const pos = $('#pos'); if (pos) pos.textContent = (i + 1) + ' / ' + p.lines.length;
+  renderSide();
+}
+
+function fmtNum(s){ return s; }
+
+function posCard(p, ln){
+  if (!ln) return '';
+  if (p.maker === 'fanuc') {
+    if (ln.posRef == null) return '<div class="card"><h2>位置データ</h2><div class="note">位置を使う移動行（J / L の P[n]）を選ぶと、ここに座標が出ます。</div></div>';
+    const q = p.pos[ln.posRef];
+    if (!q) return '<div class="card"><h2>P[' + ln.posRef + ']</h2><div class="note warn">/POS に見つかりません。</div></div>';
+    return '<div class="card"><h2>P[' + q.idx + ']' + (q.comment ? '　' + esc(q.comment) : '') + '</h2>' + q.groups.map((g) =>
+      '<div class="note">GP' + g.gp + (g.uf ? '　UF:' + esc(g.uf) : '') + (g.ut ? '　UT:' + esc(g.ut) : '') + (g.cfg ? '　' + esc(g.cfg) : '') + '</div>' +
+      (g.uninit ? '<div class="note warn">未教示（位置データなし）</div>' : '') + '<table class="pos">' + g.vals.map((v) => '<tr><th>' + v[0] + '</th><td>' + esc(fmtNum(v[1])) + '</td><td>' + (v[2] || '') + '</td></tr>').join('') + '</table>').join('') + '</div>';
+  }
+  if (!ln.posRefs || !ln.posRefs.length) return '<div class="card"><h2>位置データ</h2><div class="note">MOVJ / MOVL / MOVC の行を選ぶと、ここにパルス値が出ます。</div></div>';
+  return ln.posRefs.map((k) => {
+    const q = p.pos[k];
+    const label = k[0] === 'E' || k[0] === 'B' ? ({ EC: '外部軸', BC: 'ベース軸' }[k.slice(0, 2)] + ' ' + k.slice(2)) : '位置 C' + String(k.slice(1)).padStart(5, '0');
+    if (!q) return '<div class="card"><h2>' + label + '</h2><div class="note warn">//POS に見つかりません。</div></div>';
+    const ax = q.prefix === 'C' ? ['S', 'L', 'U', 'R', 'B', 'T'] : q.vals.map((_, i) => i + 1);
+    return '<div class="card"><h2>' + label + '　ツール ' + q.tool + '</h2><table class="pos">' + q.vals.map((v, i) => '<tr><th>' + ax[i] + '</th><td>' + v + '</td><td>pulse</td></tr>').join('') +
+      '</table><div class="note">パルス値のまま表示（度への換算は機種ごとの係数が必要なため未対応）</div></div>';
+  }).join('');
+}
+
+function renderSide(){
+  const p = curProg(), el = $('#side');
+  if (!p) { el.innerHTML = ''; return; }
+  const ln = p.lines[state.sel];
+  const info = [['メーカー', p.maker === 'fanuc' ? 'FANUC（.LS）' : '安川（.JBI）'], ['ファイル', p.fname], ['名前', p.name]];
+  if (p.comment) info.push(['コメント', p.comment]);
+  if (p.date) info.push(['保存日時', p.date]);
+  if (p.group) info.push(['制御軸', p.group]);
+  info.push(['文字コード', p.enc], ['行数', p.lines.length + '（移動 ' + p.moves + '）'], ['位置データ', Object.keys(p.pos).length + ' 点']);
+  let nav = '';
+  if (ln && ln.nav) nav = '<div class="card"><h2>この行の飛び先</h2><div>' + (ln.nav.type === 'label' ? 'ラベル ' + esc(ln.nav.key) : 'プログラム ' + esc(ln.nav.key)) + '</div><div class="note">Enter（ダブルクリック）で移動</div></div>';
+  el.innerHTML = posCard(p, ln) + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+}
+
+function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); }
+
+// ---- 操作 ----
+function findProg(key){ const k = normName(key); return state.progs.findIndex((p) => normName(p.name) === k || normName(p.fname) === k); }
+
+function activate(){
+  const p = curProg(); if (!p) return;
+  const ln = p.lines[state.sel]; if (!ln || !ln.nav) return;
+  if (ln.nav.type === 'label') {
+    const idx = p.labels[ln.nav.key];
+    if (idx == null) return toast('ラベルが見つかりません：' + ln.nav.key);
+    state.back.push({ cur: state.cur, sel: state.sel });
+    setSel(idx, true);
+  } else {
+    const j = findProg(ln.nav.key);
+    if (j < 0) return toast('「' + ln.nav.key + '」は読み込まれていません。そのファイルも一緒に開くと移動できます。');
+    state.back.push({ cur: state.cur, sel: state.sel });
+    state.cur = j; state.sel = 0; render();
+  }
+}
+
+function goBack(){
+  const b = state.back.pop(); if (!b) return;
+  if (b.cur !== state.cur) { state.cur = b.cur; state.sel = b.sel; render(); } else setSel(b.sel, true);
+}
+
+function addProgram(fname, buf){
+  const { text, enc } = decodeBytes(buf);
+  const p = parseAny(text, fname);
+  if (!p) return toast(/\.tp$/i.test(fname) ? '.TP（バイナリ）は読めません。ASCII保存の .LS を使ってください。' : '読めない形式です：' + fname);
+  p.enc = enc;
+  const same = state.progs.findIndex((q) => q.fname === fname);
+  if (same >= 0) state.progs[same] = p; else state.progs.push(p);
+  state.cur = same >= 0 ? same : state.progs.length - 1;
+  state.sel = 0; state.back = [];
+  render();
+}
+
+async function handleFiles(files){ for (const f of files) addProgram(f.name, await f.arrayBuffer()); }
+
+document.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.id === 'open') $('#file').click();
+  else if (t.id === 'sample') loadSamples();
+  else if (t.dataset && t.dataset.x != null) {
+    const i = +t.dataset.x; state.progs.splice(i, 1); state.back = [];
+    state.cur = Math.min(state.cur, state.progs.length - 1); if (i < state.cur) state.cur--; state.sel = 0; render(); e.stopPropagation();
+  } else if (t.closest('.tab')) { state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
+  else if (t.closest('#segF button')) { state.opts.fx = t.dataset.v; saveOpts(); render(); }
+  else if (t.closest('#segS button')) { state.opts.ys = t.dataset.v; saveOpts(); render(); }
+  else if (t.closest('#segM button')) { state.opts.ym = t.dataset.v; saveOpts(); render(); }
+  else if (t.closest('#segY button')) { state.opts.yv = t.dataset.v; saveOpts(); render(); }
+  else if (t.closest('.row')) { setSel(+t.closest('.row').dataset.i); const r = $('#rows'); if (r) r.focus({ preventScroll: true }); }
+});
+document.addEventListener('dblclick', (e) => { if (e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
+$('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+
+window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files); });
+
+window.addEventListener('keydown', (e) => {
+  if (!curProg() || (e.target.closest && e.target.closest('select,input,textarea'))) return;
+  const rows = $('#rows'); const page = rows ? Math.max(1, Math.floor(rows.clientHeight / (rows.children[0] ? rows.children[0].offsetHeight : 22)) - 1) : 10;
+  const n = curProg().lines.length;
+  const k = { ArrowDown: () => setSel(state.sel + 1, true), ArrowUp: () => setSel(state.sel - 1, true), PageDown: () => setSel(state.sel + page, true), PageUp: () => setSel(state.sel - page, true),
+    Home: () => setSel(0, true), End: () => setSel(n - 1, true), Enter: activate, Escape: goBack, Backspace: goBack }[e.key];
+  if (k) { e.preventDefault(); k(); }
+});
+
+// ---- サンプル（このアプリ用に作った架空のデータ） ----
+function loadSamples(){
+  const enc = (s) => new TextEncoder().encode(s).buffer;
+  addProgram('SAMPLE_B.LS', enc(`/PROG  SAMPLE_B
+/ATTR
+OWNER\t\t= MNEDITOR;
+COMMENT\t\t= "sub";
+/MN
+   1:  !sub program ;
+   2:J P[1] 100% FINE    ;
+   3:L P[2] 500mm/sec FINE    ;
+/POS
+P[1]{
+   GP1:
+\tUF : 0, UT : 1,\t\tCONFIG : 'N U T, 0, 0, 0',
+\tX =   400.000  mm,\tY =     0.000  mm,\tZ =   300.000  mm,
+\tW =  -180.000 deg,\tP =      .000 deg,\tR =      .000 deg
+};
+P[2]{
+   GP1:
+\tUF : 0, UT : 1,\t\tCONFIG : 'N U T, 0, 0, 0',
+\tX =   400.000  mm,\tY =   100.000  mm,\tZ =   250.000  mm,
+\tW =  -180.000 deg,\tP =      .000 deg,\tR =      .000 deg
+};
+/END
+`));
+  addProgram('SAMPLE_A.LS', enc(`/PROG  SAMPLE_A
+/ATTR
+OWNER\t\t= MNEDITOR;
+COMMENT\t\t= "pick and place";
+/MN
+   1:  UFRAME_NUM=0 ;
+   2:  UTOOL_NUM=1 ;
+   3:J P[1] 100% FINE    ;
+   4:  DO[1:Gripper]=OFF ;
+   5:  LBL[1] ;
+   6:L P[2] 1000mm/sec CNT100    ;
+   7:L P[3] 200mm/sec FINE    ;
+   8:  DO[1:Gripper]=ON ;
+   9:  WAIT 0.50(sec) ;
+  10:L P[2] 1000mm/sec CNT100    ;
+  11:  IF R[1]<3,JMP LBL[1] ;
+  12:J P[1] 100% FINE    ;
+  13:  CALL SAMPLE_B ;
+/POS
+P[1]{
+   GP1:
+\tUF : 0, UT : 1,\t\tCONFIG : 'N U T, 0, 0, 0',
+\tX =   500.000  mm,\tY =     0.000  mm,\tZ =   400.000  mm,
+\tW =  -180.000 deg,\tP =      .000 deg,\tR =      .000 deg
+};
+P[2]{
+   GP1:
+\tUF : 0, UT : 1,\t\tCONFIG : 'N U T, 0, 0, 0',
+\tX =   500.000  mm,\tY =   200.000  mm,\tZ =   300.000  mm,
+\tW =  -180.000 deg,\tP =      .000 deg,\tR =      .000 deg
+};
+P[3]{
+   GP1:
+\tUF : 0, UT : 1,\t\tCONFIG : 'N U T, 0, 0, 0',
+\tX =   500.000  mm,\tY =   200.000  mm,\tZ =   150.000  mm,
+\tW =  -180.000 deg,\tP =      .000 deg,\tR =      .000 deg
+};
+/END
+`));
+  addProgram('SAMPLE.JBI', enc(`/JOB
+//NAME SAMPLE
+//POS
+///NPOS 4,0,0,0,0,0
+///TOOL 0
+///POSTYPE PULSE
+///PULSE
+C00000=0,0,0,0,0,0
+C00001=1000,-2000,3000,0,-1500,0
+C00002=1200,-2100,3100,0,-1500,0
+C00003=1500,-1000,2000,0,-1000,0
+//INST
+///DATE 2024/01/01 09:00
+///COMM sample weld
+///ATTR SC,RW
+///GROUP1 RB1
+NOP
+' approach
+MOVJ C00000 VJ=100.00
+MOVJ C00001 VJ=50.00
+ARCON ASF#(1)
+MOVL C00002 V=11.7  //weld 70cm/min
+ARCOF AEF#(1)
+JUMP *DONE IF IN#(1)=ON
+CALL JOB:SAMPLE_SUB
+DOUT OT#(7) ON
+ADD I007 1
+IFTHENEXP I007>I017 OREXP I008>0
+ADD I008 1
+SET I007 1
+ENDIF
+MOVJ C00003 VJ=100.00
+*DONE
+END
+`));
+  state.cur = state.progs.findIndex((p) => p.fname === 'SAMPLE_A.LS'); state.sel = 0; render();
+}
+
+render();
+if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => { const w = reg.installing; if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('新しい版があります。開き直すと切り替わります。'); }); });
+  }).catch(() => {});
+}
+</script>

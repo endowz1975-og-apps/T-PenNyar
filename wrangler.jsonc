@@ -1,0 +1,11 @@
+{
+  // Cloudflare に公開する設定（まだ公開していません）。公開するのは app フォルダ
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "t-pennyar",
+  "compatibility_date": "2026-10-12",
+  "assets": {
+    "directory": "app",
+    "html_handling": "none",
+    "not_found_handling": "single-page-application"
+  }
+}
