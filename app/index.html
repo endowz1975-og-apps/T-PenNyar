@@ -243,11 +243,13 @@ const P_YASKAWA = {
     headRe: '^[A-Z0-9]+',
     headClasses: [
       { re: 'MOV', cls: 'c-mv' }, { re: '^(?:DOUT|DIN|PULSE|AOUT|AIN)$', cls: 'c-do' },
+      // ↑ 先に書いた規則が優先
       { re: '^(?:JUMP|CALL|RET|END|NOP|PAUSE|TIMER|WAIT|IF|IFTHEN|ELSE|ELSEIF|ENDIF|SWITCH|CASE|ENDCASE|WHILE|ENDWHILE)$', cls: 'c-fl' }
     ],
     headDefault: 'c-op', kindClass: { comment: 'c-com', label: 'c-fl' }, trailRe: '\\s+//.*$',
     tokens: [
-      { re: '(?:IN|OT|OG|OGH|IG|IGH|UI|UO)#\\(\\d+\\)', cls: 'c-io' },
+      // 名称を表示にしたときは IN#(名前) の形になる。IN#(B016) のように変数で指定した形は、中の変数だけ色を付ける
+      { re: '(?:IN|OT|OG|OGH|IG|IGH|UI|UO)#\\((?!(?:LB|LI|LD|LR|LS|LP|BP|EX|[BIDRSP])\\d{3})[^)]*\\)', cls: 'c-io' },
       { re: '(?<![A-Z])(?:EC|BC|C)\\d{5}\\b', cls: 'c-pos' },
       { re: 'JOB:\\S+|\\*\\S+', cls: 'c-fl' },
       { re: '\\bVJ?=[\\d.]+', cls: 'c-spd' },
@@ -259,7 +261,14 @@ const P_YASKAWA = {
     { id: 'speed', label: '安川 直線・円弧の速度', choices: [{ v: 'mms', label: 'mm/sec' },
       { v: 'cmmin', label: 'cm/min', speed: { lineRe: '^[A-Z]*MOV', re: '\\bV=(\\d+(?:\\.\\d+)?)', pre: 'V=', mul: 6, digits: 0 } }] },
     { id: 'look', label: '安川 画面', choices: [{ v: 'norm', label: '通常' }, { v: 'smart', label: 'スマート', cls: 'smart', commentRewrite: { re: "^'", to: '//' } }] },
-    { id: 'step', label: '安川 ステップ番号', choices: [{ v: 'off', label: '非表示' }, { v: 'on', label: '表示', stepCol: true }] }
+    { id: 'step', label: '安川 ステップ番号', choices: [{ v: 'off', label: '非表示' }, { v: 'on', label: '表示', stepCol: true }] },
+    { id: 'names', label: '安川 信号・変数', choices: [{ v: 'name', label: '名前', names: true }, { v: 'num', label: '番号' }] }
+  ],
+  // IONAME.DAT・VARNAME.DAT を一緒に開くと、信号・変数の名前を引く（番号の代わりに名前で表示できる）
+  nameFiles: [{ fileRe: '^IONAME\\.DAT$', type: 'yaskawa-ioname', label: '入出力名' }, { fileRe: '^VARNAME\\.DAT$', type: 'yaskawa-varname', label: '変数名' }],
+  nameRefs: [
+    { re: '\\b(IN|OT)#\\((\\d+)\\)', key: '{1}:{2}', alias: { OT: 'OUT' }, fmt: '{1}#({name})' },
+    { re: '(?<![A-Za-z#])(BP|EX|[BIDRSP])(\\d{3,4})\\b', key: '{1}:{2}', fmt: '{name}' }
   ],
   display: {
     // 操作盤では位置番号（C00001・EC・BC）は命令行に出ない。中身は右の詳細に出す
@@ -493,6 +502,8 @@ function compile(p){
       headDefault: H.headDefault || '', kindClass: H.kindClass || {}, trail: H.trailRe ? rx(H.trailRe) : null,
       tokens: (H.tokens || []).map((t) => ({ re: rx(t.re, 'g'), cls: t.cls }))
     },
+    nameFiles: (p.nameFiles || []).map((n) => ({ re: rx(n.fileRe, 'i'), type: n.type, label: n.label || '' })),
+    nameRefs: (p.nameRefs || []).map((n) => ({ re: rx(n.re, 'g'), key: n.key, alias: n.alias || {}, fmt: n.fmt || '{name}' })),
     posFile: p.posFile ? { detect: rx(p.posFile.detectRe), line: rx(p.posFile.lineRe), name: rx(p.posFile.nameRe), use: rx(p.posFile.useRe || '^$') } : null,
     hide: D.hide ? { re: rx(D.hide.re, D.hide.flags || ''), kinds: D.hide.kinds || null } : null,
     replace: (D.replace || []).map((r) => ({ re: rx(r.re, r.flags || ''), to: r.to, only: r.only ? rx(r.only) : null, kinds: r.kinds || null })),
@@ -666,7 +677,7 @@ function optVal(prof, o, opts){ const v = opts[optKey(prof, o)]; return o.choice
 
 // 選択中の選択肢の効果をまとめる
 function activeFx(prof, opts){
-  const fx = { speed: null, stepCol: false, cls: [], commentRewrite: null, translate: false };
+  const fx = { speed: null, stepCol: false, cls: [], commentRewrite: null, translate: false, names: false, nameMap: null };
   for (const o of prof.options || []) {
     const ch = o.choices.find((c) => c.v === optVal(prof, o, opts)) || o.choices[0];
     if (ch.speed) fx.speed = ch.speed;
@@ -674,8 +685,65 @@ function activeFx(prof, opts){
     if (ch.cls) fx.cls.push(ch.cls);
     if (ch.commentRewrite) fx.commentRewrite = ch.commentRewrite;
     if (ch.translate) fx.translate = true;
+    if (ch.names) fx.names = true;
   }
   return fx;
+}
+
+// ---------------- 信号・変数の名前（IONAME.DAT / VARNAME.DAT） ----------------
+// 名前の置き場は { 'IN:9': 'ROBOT START', 'OUT:3': '…', 'I:7': '…', 'B:0': '…' }（番号は 0 埋めなしの整数）
+function parseYaskawaIoName(text){
+  const map = {}; let sec = '', row = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.replace(/\s+$/, '');
+    if (l.startsWith('//')) { sec = l.slice(2).trim().toUpperCase(); row = 0; continue; }   // //IN と //OUT
+    if (l.startsWith('/') || !sec) continue;
+    if (sec !== 'IN' && sec !== 'OUT') continue;
+    l.split(',').forEach((c, i) => { const name = c.trim(); if (name) map[sec + ':' + (row * 4 + i + 1)] = name; });   // 1行に4信号
+    row++;
+  }
+  return map;
+}
+function parseYaskawaVarName(text){
+  const map = {}; let sec = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.replace(/\s+$/, '');
+    if (l.startsWith('///SHARE')) continue;
+    if (l.startsWith('///')) { sec = l.slice(3).trim().toUpperCase(); continue; }   // B I D R S P BP EX
+    if (l.startsWith('/') || !sec) continue;
+    const m = l.match(/^(\d+)\s+(?:\d,\d,)?(.*)$/);   // 旧「0000 名前」・新「0000 1,0,名前」
+    if (m && m[2].trim()) map[sec + ':' + (+m[1])] = m[2].trim();
+  }
+  return map;
+}
+const NAME_PARSERS = { 'yaskawa-ioname': parseYaskawaIoName, 'yaskawa-varname': parseYaskawaVarName };
+// ファイル名が名前ファイルなら { type, label } を返す
+function nameFileKind(fname){
+  for (const p of allProfiles()) for (const n of compile(p).nameFiles) if (n.re.test(fname)) return n;
+  return null;
+}
+function nameKey(ref, m){
+  const key = ref.key.replace(/\{(\d)\}/g, (x, i) => { const v = m[+i]; return ref.alias[v] || v; });
+  return key.replace(/:(\d+)$/, (x, d) => ':' + (+d));
+}
+// 行の中の番号を、定義済みの名前に置き換える（OT#(7) → OT#(名前)、I007 → 名前）
+function applyNames(prof, text, map){
+  let t = text;
+  for (const ref of compile(prof).nameRefs) {
+    ref.re.lastIndex = 0;
+    t = t.replace(ref.re, (...a) => { const g = a.slice(0, a.findIndex((v, i) => i > 0 && typeof v === 'number')); const name = map[nameKey(ref, g)];
+      return name ? ref.fmt.replace('{name}', name).replace(/\{(\d)\}/g, (x, i) => g[+i]) : g[0]; });
+  }
+  return t;
+}
+// 行にある番号と名前の一覧（右パネル用）
+function namesInLine(prof, text, map){
+  const out = [];
+  for (const ref of compile(prof).nameRefs) {
+    ref.re.lastIndex = 0;
+    for (const m of text.matchAll(ref.re)) { const name = map[nameKey(ref, m)]; if (name) out.push({ ref: m[0], name }); }
+  }
+  return out;
 }
 
 function translateText(tr, t){
@@ -693,6 +761,7 @@ function dispText(prog, ln, fx){
       if (r.only && !r.only.test(t)) continue;
       t = t.replace(r.re, r.to);
     }
+    if (fx.names && fx.nameMap && c.nameRefs.length) t = applyNames(prog.prof, t, fx.nameMap);
     if (fx.translate && c.translate) t = translateText(c.translate, t);
     if (fx.speed && rx(fx.speed.lineRe).test(t)) {
       t = t.replace(rx(fx.speed.re), (m, v) => fx.speed.pre + (+(parseFloat(v) * fx.speed.mul).toFixed(fx.speed.digits)));
@@ -763,13 +832,13 @@ function findProgIndex(progs, key, from){
 
 // ============ 画面 ============
 const $ = (s) => document.querySelector(s);
-const state = { progs: [], cur: -1, sel: 0, back: [], opts: {} };
+const state = { progs: [], cur: -1, sel: 0, back: [], opts: {}, names: {}, nameInfo: {} };
 try { Object.assign(state.opts, JSON.parse(localStorage.getItem('tpn-opts2') || '{}')); } catch (e) {}
 try { USER_PROFILES = JSON.parse(localStorage.getItem('tpn-profiles') || '[]').filter((p) => !validateProfile(p).length); } catch (e) {}
 const saveOpts = () => { try { localStorage.setItem('tpn-opts2', JSON.stringify(state.opts)); } catch (e) {} };
 const saveProfiles = () => { try { localStorage.setItem('tpn-profiles', JSON.stringify(USER_PROFILES)); } catch (e) {} };
 const curProg = () => state.progs[state.cur];
-const curFx = () => (curProg() ? activeFx(curProg().prof, state.opts) : null);
+const curFx = () => { const p = curProg(); if (!p) return null; const fx = activeFx(p.prof, state.opts); fx.nameMap = state.names; return fx; };
 
 let toastT;
 function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
@@ -791,7 +860,7 @@ function renderScreen(){
   const p = curProg(), scr = $('#screen');
   if (!p) {
     scr.className = 'empty';
-    scr.innerHTML = '<div id="drop"><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
+    scr.innerHTML = '<div id="drop"><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
     return;
   }
   const fx = curFx();
@@ -873,13 +942,19 @@ function renderSide(){
   info.push(['文字コード', p.enc], ['行数', p.lines.length + '（移動 ' + p.moves + '）']);
   if (p.struct !== 'plain') info.push(['位置データ', Object.keys(p.pos).length + ' 点']);
   if (p.isPose) info.push(['ポーズ', Object.keys(p.poseData).length + ' 点（対応するプログラム：' + p.poseBase + '.*）']);
-  let nav = '';
+  if (compile(p.prof).nameRefs.length) {
+    const ni = Object.values(state.nameInfo).map((n) => n.file + '（' + n.count + '件）');
+    info.push(['名前', ni.length ? ni.join('、') : '未読込（IONAME.DAT・VARNAME.DAT を一緒に開くと、信号・変数を名前で表示）']);
+  }
+  let nav = '', nm = '';
+  const names = ln && compile(p.prof).nameRefs.length ? namesInLine(p.prof, ln.text, state.names) : [];
+  if (names.length) nm = '<div class="card"><h2>この行の信号・変数の名前</h2><div class="mods">' + names.map((n) => '<b>' + esc(n.ref) + '</b><i></i><span>' + esc(n.name) + '</span>').join('') + '</div></div>';
   if (ln && ln.nav) nav = '<div class="card"><h2>この行の飛び先</h2><div>' + (ln.nav.type === 'label' ? 'ラベル ' : 'プログラム ') + esc(ln.nav.key) + '</div><div class="note">Enter（ダブルクリック）で移動</div></div>';
   let ex = '';
   const e = ln && explain(p, ln);
   if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
     (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
-  el.innerHTML = posCard(p, ln) + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+  el.innerHTML = posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
 function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); }
@@ -908,6 +983,14 @@ function goBack(){
 
 function addProgram(fname, buf){
   const { text, enc } = decodeBytes(buf);
+  const nf = nameFileKind(fname);
+  if (nf) {   // IONAME.DAT・VARNAME.DAT：プログラムではなく、信号・変数の名前として取り込む
+    const map = NAME_PARSERS[nf.type](text), n = Object.keys(map).length;
+    const isIo = nf.type.endsWith('ioname');
+    for (const k of Object.keys(state.names)) if (isIo === /^(IN|OUT):/.test(k)) delete state.names[k];   // 同じ種類は置き換える
+    Object.assign(state.names, map); state.nameInfo[nf.type] = { file: fname, count: n };
+    render(); return toast(nf.label + 'を ' + n + ' 件読み込みました（' + fname + '）。' + (n ? '' : '名前が1つも入っていないファイルでした。'));
+  }
   const prof = detectProfile(text, fname);
   if (!prof) return toast(/\.tp$/i.test(fname) ? '.TP（バイナリ）は読めません。ASCII保存の .LS を使ってください。' : 'どのメーカーの形式か判定できません：' + fname + '（「メーカー設定」で定義を追加できます）');
   const p = parseProgram(text, fname, prof);
@@ -1212,6 +1295,20 @@ ENDIF
 MOVJ C00003 VJ=100.00
 *DONE
 END
+`));
+  addProgram('IONAME.DAT', enc(`/IONAME
+//IN
+START SW,,,
+//OUT
+,,,
+,,READY LAMP,
+`));
+  addProgram('VARNAME.DAT', enc(`//VARNAME
+///SHARE 100,100,100,100,128,128,128
+///B
+///I
+0007 1,0,COUNT A
+0008 1,0,COUNT B
 `));
   addProgram('SAMPLE-A.030', enc(`REM "Prg.030 speed init"
 V16! = 100
