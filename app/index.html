@@ -47,7 +47,7 @@
   .tab .x{color:var(--text-faint);cursor:pointer;padding:0 2px}
   .tab .x:hover{color:var(--text)}
   main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px 16px}
-  @media (max-width:900px){main{grid-template-columns:1fr;grid-auto-rows:minmax(0,auto)} #screen{height:60vh}}
+  @media (max-width:900px){main{grid-template-columns:1fr;grid-auto-rows:minmax(0,auto)} #screen{height:60vh} .side-neko{display:none}}
   /* ---- 操作盤の画面 ---- */
   #screen{display:flex;flex-direction:column;min-height:0;border-radius:8px;overflow:hidden;border:2px solid #000;
     --sc-bg:#E8EEF3;--sc-fg:#10161C;--sc-bar:#1B3F8B;--sc-bar-fg:#fff;--sc-sel:#1E5FC0;--sc-sel-fg:#fff;--sc-no:#5A6B7C;
@@ -81,7 +81,25 @@
   #drop b{color:var(--text);font-size:16px}
   body.dragging #screen{outline:3px dashed var(--accent);outline-offset:-6px}
   /* ---- 右の詳細 ---- */
-  #side{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+  #sidecol{display:flex;flex-direction:column;gap:8px;min-height:0}
+  #side{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;flex:1}
+  /* 猫：右の詳細の一番下で見守る */
+  .side-neko{flex:none;text-align:center;user-select:none}
+  .side-neko img{width:200px;max-width:100%;height:auto;display:inline-block;cursor:pointer;filter:drop-shadow(0 4px 8px rgba(0,0,0,.3))}
+  .neko-say{position:relative;display:inline-block;max-width:100%;margin:0 0 10px;padding:7px 11px;border-radius:12px;background:#fff;color:#1B2229;border:1.5px solid #1B2229;font-size:12px;font-weight:700;line-height:1.5;text-align:left;opacity:0;transform:translateY(4px);transition:opacity .25s,transform .25s}
+  .neko-say.show{opacity:1;transform:none}
+  .neko-say::after{content:"";position:absolute;left:58%;bottom:-7px;width:10px;height:10px;background:#fff;border-right:1.5px solid #1B2229;border-bottom:1.5px solid #1B2229;transform:rotate(45deg)}
+  /* ようこそ（ファイルを開く前）の猫：吹き出しを頭の上に */
+  .welcome-neko{position:relative;padding-top:38px;text-align:center}
+  .welcome-neko .neko-say{position:absolute;top:0;left:50%;transform:translateX(-50%);margin:0;white-space:nowrap;animation:nekoHello .45s ease-out .2s both}
+  @keyframes nekoHello{from{opacity:0;transform:translate(-50%,6px)}to{opacity:1;transform:translate(-50%,0)}}
+  .welcome-neko img{width:230px;max-width:70vw;height:auto;filter:drop-shadow(0 4px 8px rgba(0,0,0,.3));pointer-events:none;user-select:none}
+  /* 猫設定の画面 */
+  .neko-row{display:flex;gap:14px;align-items:center;margin-bottom:10px}
+  .neko-row img{width:120px;height:auto;flex:none;pointer-events:none;filter:drop-shadow(0 3px 6px rgba(0,0,0,.3))}
+  #nekoLinesInput{width:100%;min-height:170px;resize:vertical;font:13px/1.7 var(--sans);background:#0F1318;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
+  .neko-chk{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--text-dim);cursor:pointer;margin-top:8px}
+  .neko-foot{display:flex;gap:8px;align-items:center;margin-top:12px}
   .card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px}
   .card h2{margin:0 0 6px;font-size:12px;font-weight:600;color:var(--text-dim);letter-spacing:.06em}
   .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px}
@@ -128,6 +146,7 @@
   <h1>T-PenNyar<small>ロボットの教示ファイルを、操作盤みたいに眺める</small></h1>
   <span class="sp"></span>
   <span id="opts"></span>
+  <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
   <input type="file" id="file" multiple hidden>
@@ -135,10 +154,29 @@
 <div id="tabs"></div>
 <main>
   <section id="screen" class="empty"></section>
-  <aside id="side"></aside>
+  <div id="sidecol">
+    <aside id="side"></aside>
+    <div class="side-neko"><div class="neko-say" id="nekoSay" aria-live="polite"></div><img class="neko-img" id="nekoSide" src="cat.webp" alt="猫（クリックでしゃべる）" title="なでる"></div>
+  </div>
 </main>
 <footer>T-PenNyar — MIT License / キー操作：↑↓ PageUp/PageDown Home End ・ Enter（JUMP・CALL先へ） ・ Esc（戻る）<br>FANUC・安川電機・NACHI（不二越）は各社の商標または登録商標です。本アプリは各メーカーとは関係のない、個人が作ったツールです。読み込んだファイルはこのブラウザの中だけで処理し、外部には送りません。</footer>
 <div id="toast"></div>
+
+<dialog id="neko-dlg">
+  <h3>猫設定</h3>
+  <div class="neko-row"><img class="neko-img" src="cat.webp" alt="">
+    <div class="note" style="margin:0">猫にしゃべらせる台詞を、<b>1行に1つ</b>書いてください。開いた時と、猫をクリックした時に、この中からランダムでしゃべります。台詞はこの端末のこのブラウザの中に保存されます。</div></div>
+  <textarea id="nekoLinesInput" spellcheck="false" placeholder="例：お昼ごはんはまだかにゃ&#10;I/O の番号は確認したかにゃ"></textarea>
+  <label class="neko-chk"><input type="checkbox" id="nekoUseDefault"> 最初から入っている台詞も使う</label>
+  <div class="note" id="nekoDefaultList"></div>
+  <div class="neko-foot">
+    <button class="btn" id="nekoShowBtn">🐱 猫を隠す</button>
+    <span class="sp"></span>
+    <button class="btn" id="nekoTryBtn">試しにしゃべらせる</button>
+    <button class="btn primary" id="nekoSaveBtn">保存</button>
+    <button class="btn" id="nekoModalClose">閉じる</button>
+  </div>
+</dialog>
 
 <dialog id="pm">
   <h3>メーカー設定</h3>
@@ -860,7 +898,7 @@ function renderScreen(){
   const p = curProg(), scr = $('#screen');
   if (!p) {
     scr.className = 'empty';
-    scr.innerHTML = '<div id="drop"><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
+    scr.innerHTML = '<div id="drop"><div class="welcome-neko"><div class="neko-say show">ようこそにゃ！</div><img src="cat.webp" alt=""></div><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
     return;
   }
   const fx = curFx();
@@ -1344,6 +1382,72 @@ END
 }
 
 render();
+
+// 猫：右の詳細の一番下の猫の台詞と「猫設定」。作りは兄弟アプリ SequenNyar と同じ。
+// 最初からの台詞は NEKO_DEFAULT、自分の台詞は「猫設定」で登録（この端末のブラウザに保存）
+(function(){
+  const NEKO_DEFAULT=[
+    '操作盤みたいに見えるにゃ',
+    'ファイルは画面にドロップするにゃ',
+    '位置は現場で教示するにゃ',
+    'CALL や JUMP は Enter で飛べるにゃ',
+    '戻るときは Esc にゃ',
+    '安川は IONAME.DAT を入れると名前で見えるにゃ',
+    'メーカーは「メーカー設定」で足せるにゃ',
+    'ファイルはこの画面の外には出ないにゃ',
+    'ふわふわクッション最高にゃ',
+    'ティーチングは安全第一にゃ'
+  ];
+  const KEY='tpennyar-neko-v1';
+  let set={lines:[],useDefault:true,show:true};
+  try{const v=JSON.parse(localStorage.getItem(KEY)||'null');if(v)set=Object.assign(set,v);}catch(e){}
+  function store(){try{localStorage.setItem(KEY,JSON.stringify(set));}catch(e){}}
+  const $=function(id){return document.getElementById(id);};
+  const say=$('nekoSay'),cat=$('nekoSide'),box=document.querySelector('.side-neko');
+  if(!say||!cat||!box)return;
+  function pool(){
+    const mine=(set.lines||[]).filter(Boolean);
+    const all=(set.useDefault||!mine.length?NEKO_DEFAULT:[]).concat(mine);
+    return all.length?all:NEKO_DEFAULT;
+  }
+  let last='',timer=null;
+  function talk(text){
+    const p=pool();let t=text;
+    if(!t){let n=0;do{t=p[Math.floor(Math.random()*p.length)];}while(p.length>1&&t===last&&++n<20);}
+    last=t;say.textContent=t;say.classList.add('show');
+    clearTimeout(timer);timer=setTimeout(function(){say.classList.remove('show');},6000);
+  }
+  function applyShow(){
+    box.style.display=set.show?'':'none';
+    $('nekoShowBtn').textContent=set.show?'🐱 猫を隠す':'🐱 猫を呼ぶ';
+  }
+  cat.addEventListener('click',function(){talk();});
+  $('nekoShowBtn').addEventListener('click',function(){
+    set.show=!set.show;store();applyShow();if(set.show)talk(set.lines.length?null:'呼んだにゃ？');
+  });
+  // 台詞を登録する画面
+  const dlg=$('neko-dlg');
+  function readInput(){return $('nekoLinesInput').value.split(/\r?\n/).map(function(s){return s.trim();}).filter(Boolean).slice(0,200);}
+  $('neko-open').addEventListener('click',function(){
+    $('nekoLinesInput').value=(set.lines||[]).join('\n');
+    $('nekoUseDefault').checked=set.useDefault!==false;
+    $('nekoDefaultList').textContent='（'+NEKO_DEFAULT.join('／')+'）';
+    applyShow();dlg.showModal();
+    setTimeout(function(){$('nekoLinesInput').focus();},0);
+  });
+  $('nekoModalClose').addEventListener('click',function(){dlg.close();});
+  $('nekoTryBtn').addEventListener('click',function(){
+    const mine=readInput();if(!set.show){set.show=true;store();applyShow();}
+    talk(mine.length?mine[Math.floor(Math.random()*mine.length)]:'台詞を書いてにゃ');
+  });
+  $('nekoSaveBtn').addEventListener('click',function(){
+    set.lines=readInput();set.useDefault=$('nekoUseDefault').checked;store();dlg.close();
+    talk(set.lines.length?set.lines[set.lines.length-1]:'覚えたにゃ');
+  });
+  applyShow();
+  if(set.show)setTimeout(function(){talk();},800);
+})();
+
 if ('serviceWorker' in navigator && /^https?:/.test(location.protocol)) {
   navigator.serviceWorker.register('sw.js').then((reg) => {
     reg.addEventListener('updatefound', () => { const w = reg.installing; if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('新しい版があります。開き直すと切り替わります。'); }); });

@@ -1,6 +1,6 @@
 // T-PenNyar：オフラインで使えるようにする。中身を変えたら VERSION を上げる
-const VERSION = 't-pennyar-v4';
-const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'LICENSE.txt'];
+const VERSION = 't-pennyar-v5';
+const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'cat.webp', 'LICENSE.txt'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)));
