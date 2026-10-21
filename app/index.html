@@ -932,13 +932,22 @@ GEN.fanuc = {
     const t = this.lab(ctx, '__l' + (++ctx.seq)); this.line(ctx, 'ﾗﾍﾞﾙ[' + t + ']'); body(s.body || []);
     this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + t + ']'); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
-  finish(ctx, flow){
+  finish(ctx, flow, tpl){
     if (ctx.tmo.length) this.line(ctx, 'ｼｭｳﾘｮｳ');
     ctx.tmo.forEach((k) => { this.line(ctx, 'ﾗﾍﾞﾙ[' + k + ':ﾀｲﾑｱｳﾄ]'); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
     const name = asciiName(flow.name, 36, false), n = ctx.out.length; let no = 0;
     const mn = ctx.out.map((o) => { no++; return String(no).padStart(4) + ':' + o.t; });
-    const pos = ctx.positions.slice().sort((a, b) => a - b).map((p) => 'ｲﾁ[' + p + ']{\n   GP1:\n\tUF : F, UT : F,\t\tｹｲﾀｲ : \'N D B, 0, 0, 0\',\n\tX = ********  mm,\tY = ********  mm,\tZ = ********  mm,\n\tW = ******** deg,\tP = ******** deg,\tR = ******** deg\n};').join('\n');
-    return { fname: name + '.LS', text: '/PROG  ' + name + '\n/ATTR\nOWNER\t\t= MNEDITOR;\nｺﾒﾝﾄ\t\t= "' + String(flow.name || '').replace(/"/g, '') + '";\n/MN\n' + mn.join('\n') + '\n/POS\n' + pos + '\n/END\n', count: n };
+    // 位置の枠：未教示のブロック。雛形があれば、その表記（ｲﾁ／P、ｹｲﾀｲ／CONFIG）に合わせる
+    const t0 = tpl ? tpl.tail.join('\n') : '', jp = !tpl || /ｲﾁ\[\d+\]\{/.test(t0) || !/\bP\[\d+\]\{/.test(t0), cfg = !tpl || /ｹｲﾀｲ/.test(t0) ? 'ｹｲﾀｲ' : 'CONFIG';
+    if (tpl && (t0.match(/GP\d:/g) || []).length > (t0.match(/\{/g) || []).length) gwarn(ctx, '雛形は複数のグループを持っています。位置の枠は GP1 のみ作りました');
+    const pos = ctx.positions.slice().sort((x, y) => x - y).map((q) => (jp ? 'ｲﾁ' : 'P') + '[' + q + ']{\n   GP1:\n\tUF : F, UT : F,\t\t' + cfg + " : 'N D B, 0, 0, 0',\n\tX = ********  mm,\tY = ********  mm,\tZ = ********  mm,\n\tW = ******** deg,\tP = ******** deg,\tR = ******** deg\n};").join('\n');
+    let head;
+    if (tpl) {
+      head = tpl.head.slice(); head[0] = head[0].replace(/^(\/PROG\s+)\S+/, '$1' + name);
+      const ca = rx(P_FANUC.structure.commentAttr);
+      head = head.map((l) => (ca.test(l) ? l.replace(/=\s*.*$/, '= "' + String(flow.name || '').replace(/"/g, '') + '";') : l));
+    } else head = ['/PROG  ' + name, '/ATTR', 'OWNER\t\t= MNEDITOR;', 'ｺﾒﾝﾄ\t\t= "' + String(flow.name || '').replace(/"/g, '') + '";', '/MN'];
+    return { fname: name + '.LS', text: head.join('\n') + '\n' + mn.join('\n') + '\n/POS\n' + pos + (pos ? '\n' : '') + '/END\n', count: n };
   }
 };
 
@@ -947,16 +956,18 @@ GEN.yaskawa = {
   label: '安川', ext: 'JBI',
   lab(ctx, name){ if (!(name in ctx.labels)) { ctx.labelSeq++; ctx.labels[name] = 'L' + pad(ctx.labelSeq, 3); } return ctx.labels[name]; },
   line(ctx, t, m){ ctx.out.push({ t, m: !!m }); },
+  // 位置の参照。雛形があれば、その構成（C のみ／C BC／C EC）と並び順に合わせる
+  refs(ctx, p){ const o = ctx.opts || {}; return (o.order || ['C']).map((k) => ' ' + k + pad(p - 1, 5)).join(''); },
   comment(ctx, text){ const c = cutW(text, 32); if (c !== text) gwarn(ctx, 'コメントを半角32文字に切り詰めました'); this.line(ctx, "'" + c); },
   move(ctx, s){
     const mo = s.motion || 'joint', sp = spd(s), pl = s.stop === 'blend' ? '' : ' PL=0', p = allocPos(ctx, s.pos);
     if (mo === 'joint') {
       let v = 50; if (sp && (!sp.u || sp.u === '%')) v = sp.v; else if (sp) gwarn(ctx, '関節の速度は % で指定します。VJ=50.00 にしました');
-      this.line(ctx, 'MOVJ C' + pad(p - 1, 5) + ' VJ=' + v.toFixed(2) + pl, true);
+      this.line(ctx, 'MOVJ' + this.refs(ctx, p) + ' VJ=' + v.toFixed(2) + pl, true);
     } else {
       let v = 100; if (sp && sp.u === 'mm/s') v = sp.v; else if (sp && sp.u === 'cm/min') v = sp.v / 6; else if (sp) gwarn(ctx, '直線・円弧の速度は mm/s か cm/min で指定します。V=100.0 にしました');
       if (mo === 'circular') gwarn(ctx, '円弧（MOVC）は書式を未確認です。実機で確認してください');
-      this.line(ctx, (mo === 'circular' ? 'MOVC' : 'MOVL') + ' C' + pad(p - 1, 5) + ' V=' + v.toFixed(1) + pl, true);
+      this.line(ctx, (mo === 'circular' ? 'MOVC' : 'MOVL') + this.refs(ctx, p) + ' V=' + v.toFixed(1) + pl, true);
     }
   },
   ioSet(ctx, s){ this.line(ctx, 'DOUT OT#(' + sigNum(ctx, s.signal, '出力') + ') ' + (s.state === 'off' ? 'OFF' : 'ON')); },
@@ -982,13 +993,42 @@ GEN.yaskawa = {
     const t = this.lab(ctx, '__l' + (++ctx.seq)); this.line(ctx, '*' + t); body(s.body || []);
     this.comment(ctx, 'ﾙｰﾌﾟ条件:' + (s.cond || '')); this.line(ctx, 'JUMP *' + t); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
-  finish(ctx, flow){
+  // 雛形（実機の空データ）から、位置の構成と並び順を読み取る
+  opts(tpl){
+    if (!tpl) return { order: ['C'] };
+    const L = tpl.head, mv = tpl.body.find((l) => /^MOV[JLC]\s/.test(l)), hasBC = L.some((l) => /^BC\d{5}=/.test(l)), hasEC = L.some((l) => /^EC\d{5}=/.test(l));
+    const g = (L.find((l) => l.startsWith('///GROUP1')) || ''), cols = (re) => { const l = L.find((x) => re.test(x)); return l ? l.split('=')[1].split(',').length : 0; };
+    let order = mv ? ((mv.match(/\b(?:EC|BC|C)\d{5}\b/g) || []).map((x) => x.replace(/\d+/, '')).filter((x, i, a) => a.indexOf(x) === i)) : [];
+    if (!order.length) order = ['C'].concat(/BS/.test(g) || hasBC ? ['BC'] : []).concat(/ST/.test(g) || hasEC ? ['EC'] : []);
+    return { order, cCols: cols(/^C\d{5}=/) || 6, bcCols: cols(/^BC\d{5}=/) || 1, ecCols: cols(/^EC\d{5}=/) || 1 };
+  },
+  finish(ctx, flow, tpl){
     if (ctx.tmo.length) this.line(ctx, 'END');
     ctx.tmo.forEach((k) => { this.line(ctx, '*' + k); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
-    const name = asciiName(flow.name, 8, true);
-    const n = ctx.positions.length, pulse = ctx.positions.slice().sort((a, b) => a - b).map((p) => 'C' + pad(p - 1, 5) + '=0,0,0,0,0,0').join('\n');
-    const d = new Date(), ds = d.getFullYear() + '/' + pad(d.getMonth() + 1, 2) + '/' + pad(d.getDate(), 2) + ' ' + pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2);
-    return { fname: name + '.JBI', count: ctx.out.length, text: '/JOB\n//NAME ' + name + '\n//POS\n///NPOS ' + n + ',0,0,0,0,0\n///TOOL 0\n///POSTYPE PULSE\n///PULSE\n' + pulse + '\n//INST\n///DATE ' + ds + '\n///COMM ' + cutW(String(flow.name || ''), 32) + '\n///ATTR SC,RW\n///GROUP1 RB1\nNOP\n' + ctx.out.map((o) => o.t).join('\n') + '\nEND\n' };
+    const name = asciiName(flow.name, 8, true), o = ctx.opts || { order: ['C'] }, pos = ctx.positions.slice().sort((a, b) => a - b), n = pos.length;
+    const zeros = (k) => Array(k).fill(0).join(',');
+    const lines = [], dsn = new Date(), ds = dsn.getFullYear() + '/' + pad(dsn.getMonth() + 1, 2) + '/' + pad(dsn.getDate(), 2) + ' ' + pad(dsn.getHours(), 2) + ':' + pad(dsn.getMinutes(), 2);
+    const posLines = () => [].concat(pos.map((p) => 'C' + pad(p - 1, 5) + '=' + zeros(o.cCols || 6)), o.order.includes('BC') ? pos.map((p) => 'BC' + pad(p - 1, 5) + '=' + zeros(o.bcCols || 1)) : [], o.order.includes('EC') ? pos.map((p) => 'EC' + pad(p - 1, 5) + '=' + zeros(o.ecCols || 1)) : []);
+    if (!tpl) {
+      lines.push('/JOB', '//NAME ' + name, '//POS', '///NPOS ' + n + ',0,0,0,0,0', '///TOOL 0', '///POSTYPE PULSE', '///PULSE', ...posLines(), '//INST', '///DATE ' + ds, '///COMM ' + cutW(String(flow.name || ''), 32), '///ATTR SC,RW', '///GROUP1 RB1', 'NOP');
+    } else {
+      // 雛形のヘッダ・位置の部分を残し、名前・位置の個数・日付だけを差し替える（古い C/BC/EC の行は取り除いて、新しく作る）
+      let placed = false, inPulse = false;
+      for (const l of tpl.head) {
+        if (/^(?:C|BC|EC)\d{5}=/.test(l)) continue;
+        if (inPulse && /^\/\/\/TOOL\b/.test(l)) continue;   // 位置ごとのツール切替の行は、位置を作り直すので取り除く
+        inPulse = inPulse && /^\/\/\/TOOL\b/.test(l);
+        if (/^\/\/NAME\b/.test(l)) { lines.push('//NAME ' + name); continue; }
+        if (/^\/\/\/NPOS\b/.test(l)) { const v = l.slice(8).split(',').map(Number); lines.push('///NPOS ' + [n, o.order.includes('BC') ? n : 0, o.order.includes('EC') ? n : 0, v[3] || 0, v[4] || 0, v[5] || 0].join(',')); continue; }
+        if (/^\/\/\/DATE\b/.test(l)) { lines.push('///DATE ' + ds); continue; }
+        if (/^\/\/\/COMM\b/.test(l)) { lines.push('///COMM ' + cutW(String(flow.name || ''), 32)); continue; }
+        lines.push(l);
+        if (/^\/\/\/PULSE\b/.test(l)) { lines.push(...posLines()); placed = true; inPulse = true; }
+      }
+      if (!placed) gwarn(ctx, '雛形に「///PULSE」の行が見つからないため、位置の枠を入れられませんでした');
+      if (!tpl.head.some((l) => /^NOP\b/.test(l))) lines.push('NOP');
+    }
+    return { fname: name + '.JBI', count: ctx.out.length, text: lines.join('\n') + '\n' + ctx.out.map((o2) => o2.t).join('\n') + '\nEND\n' };
   }
 };
 
@@ -1060,13 +1100,49 @@ function genRunSteps(steps, ctx, G){
   }
 }
 
+// ============ 雛形（実機から出した空データ）と、ファイルへの書き出し ============
+// ヘッダと位置の部分は「そのまま保持する部分」。本体の行だけを、共通の命令列から作った行に差し替える。
+function captureTemplate(prog, text, fname){
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n', lines = text.replace(/(\r?\n)+$/, '').split(/\r?\n/);
+  const base = { maker: prog.prof.id, fname, eol, enc: prog.enc || 'Shift-JIS' };
+  if (prog.struct === 'fanuc-ls') {
+    const iMN = lines.findIndex((l) => /^\/MN\b/.test(l)), iPOS = lines.findIndex((l) => /^\/POS\b/.test(l));
+    if (iMN < 0 || iPOS < iMN) return null;
+    return Object.assign(base, { head: lines.slice(0, iMN + 1), body: lines.slice(iMN + 1, iPOS), tail: lines.slice(iPOS) });
+  }
+  if (prog.struct === 'yaskawa-jbi') {
+    const iI = lines.findIndex((l) => /^\/\/INST\b/.test(l)); if (iI < 0) return null;
+    let j = iI + 1; while (j < lines.length && lines[j].startsWith('///')) j++;
+    return Object.assign(base, { head: lines.slice(0, j), body: lines.slice(j), tail: [] });
+  }
+  return Object.assign(base, { head: [], body: lines, tail: [] });   // NACHI：ヘッダを持たない
+}
+
+// Shift-JIS への変換（TextEncoder は UTF-8 しか作れないので、TextDecoder の結果から逆引きの表を作る）
+let SJIS_MAP = null;
+function sjisMap(){
+  if (SJIS_MAP) return SJIS_MAP;
+  const m = new Map(), dec = new TextDecoder('shift_jis');
+  for (let b = 0x00; b <= 0xDF; b++) { if (b >= 0x80 && b <= 0xA0) continue; const c = dec.decode(new Uint8Array([b])); if (c.length === 1 && !m.has(c)) m.set(c, [b]); }
+  for (let l = 0x81; l <= 0xFC; l++) { if (l >= 0xA0 && l <= 0xDF) continue; for (let t = 0x40; t <= 0xFC; t++) { if (t === 0x7F) continue; const c = dec.decode(new Uint8Array([l, t])); if (c.length === 1 && c !== '�' && !m.has(c)) m.set(c, [l, t]); } }
+  return (SJIS_MAP = m);
+}
+function encodeText(text, enc, eol){
+  const t = text.replace(/\r?\n/g, eol || '\n');
+  if (enc !== 'Shift-JIS') return { bytes: new TextEncoder().encode(t), bad: [] };
+  const m = sjisMap(), out = [], bad = [];
+  for (const ch of t) { const v = m.get(ch); if (v) out.push(...v); else { out.push(0x3F); if (!bad.includes(ch)) bad.push(ch); } }
+  return { bytes: new Uint8Array(out), bad };
+}
+
 // フロー → { fname, text, warnings, extra? }
-function flowToProgram(flow, makerId){
+function flowToProgram(flow, makerId, tpl){
   const G = GEN[makerId]; if (!G) throw new Error('このメーカーへの書き換えには未対応です：' + makerId);
   const bad = validateFlow(flow); if (bad) throw new Error(bad);
-  const ctx = newGenCtx();
+  const ctx = newGenCtx(); if (tpl && tpl.maker !== makerId) tpl = null;
+  if (G.opts) ctx.opts = G.opts(tpl);
   genRunSteps(flow.steps, ctx, G);
-  const r = G.finish(ctx, flow); r.warnings = ctx.warn; return r;
+  const r = G.finish(ctx, flow, tpl); r.warnings = ctx.warn; if (tpl) r.warnings.unshift('雛形「' + tpl.fname + '」のヘッダと位置の部分を使っています'); r.usedTemplate = !!tpl; return r;
 }
 /*ENGINE_END*/
 
@@ -1194,7 +1270,7 @@ function renderSide(){
   const e = ln && explain(p, ln);
   if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
     (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
-  el.innerHTML = flowCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+  el.innerHTML = flowCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
 function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); }
@@ -1239,7 +1315,7 @@ function addProgram(fname, buf){
   const prof = detectProfile(text, fname);
   if (!prof) return toast(/\.tp$/i.test(fname) ? '.TP（バイナリ）は読めません。ASCII保存の .LS を使ってください。' : 'どのメーカーの形式か判定できません：' + fname + '（「メーカー設定」で定義を追加できます）');
   const p = parseProgram(text, fname, prof);
-  p.enc = enc;
+  p.enc = enc; p.srcText = text;
   const same = state.progs.findIndex((q) => q.fname === fname);
   if (same >= 0) state.progs[same] = p; else state.progs.push(p);
   state.cur = same >= 0 ? same : state.progs.length - 1;
@@ -1250,12 +1326,12 @@ function addProgram(fname, buf){
 // ---- フロー（共通の命令列）を、メーカーの形で表示 ----
 const MAKER_NAMES = { fanuc: 'FANUC', yaskawa: '安川', nachi: 'NACHI' };
 function showFlow(flow, makerId, srcName){
-  const r = flowToProgram(flow, makerId), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
+  const tpl = state.templates[makerId] || null, r = flowToProgram(flow, makerId, tpl), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
   const key = (srcName || '') + '|' + (flow.name || '');
   const make = (fname, text, extra) => { const p = parseProgram(text, fname, prof); p.enc = '（共通の命令列から生成）'; p.flowKey = key; return Object.assign(p, extra || {}); };
   const hint = flow.source && flow.source.vendorHint;
   if (hint && hint !== makerId && /"kind":"raw"/.test(JSON.stringify(flow.steps))) r.warnings.push('「そのまま出す1行」は、元のメーカー（' + (MAKER_NAMES[hint] || hint) + '）の書き方のままです');
-  const main = make(r.fname, r.text, { flow, flowSrc: srcName, flowMaker: makerId, warnings: r.warnings });
+  const main = make(r.fname, r.text, { flow, flowSrc: srcName, flowMaker: makerId, warnings: r.warnings, out: r });
   main.name = (flow.name || 'フロー') + '（' + MAKER_NAMES[makerId] + '）';
   const at = state.progs.findIndex((q) => q.flowKey === key && !q.isPose);
   state.progs = state.progs.filter((q) => q.flowKey !== key);   // 同じフローの前の表示（ポーズファイルを含む）は入れ替える
@@ -1270,11 +1346,34 @@ function addFlow(flow, srcName){
   showFlow(flow, MAKER_NAMES[hint] ? hint : 'yaskawa', srcName);
   toast('フロー「' + (flow.name || '') + '」を読み込みました。下書きの文に直して表示しています。');
 }
+// ---- 雛形（実機の空データ）の保存と、ファイルへの書き出し ----
+const saveTemplates = () => { try { localStorage.setItem('tpn-templates-v1', JSON.stringify(state.templates)); } catch (e) {} };
+try { state.templates = JSON.parse(localStorage.getItem('tpn-templates-v1') || '{}'); } catch (e) { state.templates = {}; }
+function downloadBytes(fname, bytes){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function exportGenerated(p, which){
+  const tpl = state.templates[p.flowMaker], enc = tpl ? tpl.enc : 'Shift-JIS', eol = tpl ? tpl.eol : '\r\n';
+  const item = which === 'pose' ? p.out.extra : { fname: p.out.fname, text: p.out.text }; if (!item) return;
+  const r = encodeText(item.text, enc, eol); downloadBytes(item.fname, r.bytes);
+  toast(item.fname + ' を書き出しました（' + enc + '・' + (eol === '\r\n' ? 'CRLF' : 'LF') + '）。' + (r.bad.length ? '文字コードにない文字「' + r.bad.join('') + '」は ? にしました。' : '') + (tpl ? '' : ' 雛形がないため、ヘッダは簡易のものです。'));
+}
+function tplCard(p){
+  if (p.flow || !p.srcText || !(p.struct === 'fanuc-ls' || p.struct === 'yaskawa-jbi')) return '';
+  const id = p.prof.id, cur = state.templates[id], isThis = cur && cur.fname === p.fname;
+  return '<div class="card"><h2>雛形（フローを書き出すときに使う）</h2><div class="note" style="margin-top:0">' +
+    (isThis ? 'このファイルが ' + MAKER_NAMES[id] + ' の雛形です。' : cur ? '現在の ' + MAKER_NAMES[id] + ' の雛形：' + esc(cur.fname) : MAKER_NAMES[id] + ' の雛形は、まだありません。') + '</div>' +
+    '<div style="margin-top:6px"><button class="btn sm" data-tpl="set">このファイルを雛形にする</button>' + (cur ? ' <button class="btn sm" data-tpl="clear" data-maker="' + id + '">雛形を外す</button>' : '') + '</div>' +
+    '<div class="note">実機から出した「空に近いプログラム」を指定します。ヘッダと位置の部分をそのまま使い、本体の行と位置の枠だけを差し替えます。</div></div>';
+}
 function flowCard(p){
   if (!p.flow) return '';
+  const tpl = state.templates[p.flowMaker], canTpl = p.flowMaker === 'fanuc' || p.flowMaker === 'yaskawa';
   return '<div class="card"><h2>このフローを、どのメーカーの形で見るか</h2><div class="seg" style="margin-top:4px">' +
     Object.keys(MAKER_NAMES).map((k) => '<button data-fm="' + k + '"' + (p.flowMaker === k ? ' class="on"' : '') + '>' + MAKER_NAMES[k] + '</button>').join('') + '</div>' +
-    '<div class="note">表示用の下書きです。ヘッダの正確さや位置の枠は、実機の空データを雛形にする次の段階で整えます。位置は現場で教示します。</div></div>' +
+    '<div class="note">位置は現場で教示します（位置の枠は未教示のまま作ります）。</div></div>' +
+    '<div class="card"><h2>ファイルに書き出す</h2><div class="note" style="margin-top:0">' +
+    (canTpl ? (tpl ? '雛形「' + esc(tpl.fname) + '」のヘッダと位置の部分を使っています。' : '雛形がないため、ヘッダは簡易のものです。実機の空データを開いて「雛形にする」を押すと、そのヘッダで書き出せます。') : 'NACHI はヘッダを持たないため、雛形は不要です（位置は別のポーズファイルに書き出します）。') + '</div>' +
+    '<div class="note">' + (p.flowMaker === 'fanuc' ? '※ FANUC の .LS を実機に読み込むには、LS→TP 変換（オプション）が必要です。ない場合は、操作盤で見ながら入力するときの参考にしてください。' : '※ 構文が合っていれば、書き出したファイルをそのまま実機に読み込めます。最初は短いプログラムで確認してください。') + '</div>' +
+    '<div style="margin-top:6px"><button class="btn sm primary" data-exp="main">' + esc(p.out ? p.out.fname : '') + ' を書き出す</button>' + (p.out && p.out.extra ? ' <button class="btn sm" data-exp="pose">' + esc(p.out.extra.fname) + ' を書き出す</button>' : '') + '</div></div>' +
     (p.warnings && p.warnings.length ? '<div class="card"><h2>書き換えの注意（' + p.warnings.length + '件）</h2><ul style="margin:4px 0 0 16px;padding:0;font-size:12px;color:var(--text-dim)">' + p.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '');
 }
 
@@ -1430,6 +1529,12 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
+  else if (t.dataset && t.dataset.exp) { const p = curProg(); if (p && p.flow && p.out) exportGenerated(p, t.dataset.exp); }
+  else if (t.dataset && t.dataset.tpl === 'set') {
+    const p = curProg(), tpl = p && p.srcText ? captureTemplate(p, p.srcText, p.fname) : null;
+    if (!tpl) toast('このファイルは雛形にできません（' + (p ? p.fname : '') + '）'); else { state.templates[tpl.maker] = tpl; saveTemplates(); toast('「' + p.fname + '」を ' + MAKER_NAMES[tpl.maker] + ' の雛形にしました。次にフローを開く（またはメーカー切替）と使われます。'); renderSide(); }
+  }
+  else if (t.dataset && t.dataset.tpl === 'clear') { delete state.templates[t.dataset.maker]; saveTemplates(); toast('雛形を外しました'); renderSide(); }
   else if (t.dataset && t.dataset.fm) { const p = curProg(); if (p && p.flow) showFlow(p.flow, t.dataset.fm, p.flowSrc); }
   else if (t.id === 'pm-open') { pmBack(); $('#pm').showModal(); }
   else if (t.id === 'pm-close') $('#pm').close();
