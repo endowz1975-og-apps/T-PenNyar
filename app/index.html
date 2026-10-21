@@ -1396,6 +1396,37 @@ PAL.fanuc = (x) => {
   const stF = { k: 'st', label: '状態', t: 'sel', d: 'ON', o: PL_ONOFF }, labF = { k: 'lab', label: 'ラベル番号', t: 'lab', d: 1 }, condF = (d) => ({ k: 'cond', label: '条件', t: 'txt', d });
   const sigTxt = (v) => v.kind + '[' + rn(v, 'n', 1) + ']=' + onoff(v);
   const G = (n, g, page, items) => ({ n, g, page, items: items || [] });
+  // レジスタ命令：項（レジ・ｲﾁﾚｼﾞ・定数など）を選んで組み立てる（組み合わせを全部並べない）
+  const rt = (t, n, j) => {
+    n = String(n == null ? '' : n).trim();
+    if (t === 'R') return R(n || 1); if (t === 'PR') return PRg(n || 1); if (t === 'PRij') return (jp ? 'ｲﾁﾚｼﾞ[' : 'PR[') + (n || 1) + ',' + (j || 1) + ']';
+    if (t === 'SR') return (jp ? 'ﾓｼﾞﾚｼﾞ[' : 'SR[') + (n || 1) + ']'; if (t === 'K') return n || '0'; if (t === 'RAW') return n;
+    if (t === 'ON' || t === 'OFF') return jp ? (t === 'ON' ? 'ｵﾝ' : 'ｵﾌ') : t;
+    return t + '[' + (n || 1) + ']';
+  };
+  // mode 0＝レジスタ類だけ（代入の左辺）／1＝定数・入出力・直接入力も／2＝さらに ON・OFF（条件の右辺）
+  const rtOpts = (mode) => [['R', jpReg ? 'ﾚｼﾞ[ ]' : 'R[ ]'], ['PR', jp ? 'ｲﾁﾚｼﾞ[ ]' : 'PR[ ]'], ['PRij', jp ? 'ｲﾁﾚｼﾞ[i,j]' : 'PR[i,j]'], ['SR', jp ? 'ﾓｼﾞﾚｼﾞ[ ]' : 'SR[ ]']]
+    .concat(mode ? [['K', '定数'], ['DI', 'DI[ ]'], ['DO', 'DO[ ]'], ['RI', 'RI[ ]'], ['RO', 'RO[ ]'], ['GI', 'GI[ ]'], ['GO', 'GO[ ]'], ['AI', 'AI[ ]'], ['AO', 'AO[ ]']] : [], mode === 2 ? [['ON', jp ? 'ｵﾝ' : 'ON'], ['OFF', jp ? 'ｵﾌ' : 'OFF']] : [], mode ? [['RAW', '直接入力（システム変数など）']] : []);
+  const term3 = (p, label, def, dn, show, mode) => [
+    { k: p + 't', label: label + 'の種類', t: 'sel', d: def, o: rtOpts(mode == null ? (p === 'l' ? 0 : 1) : mode), when: show },
+    { k: p + 'n', label: label + 'の番号・値', t: 'txt', d: dn, when: show },
+    { k: p + 'j', label: label + 'の列 j', t: 'num', d: 1, when: (v) => (!show || show(v)) && v[p + 't'] === 'PRij' }];
+  const binop = (v) => !['=', '()'].includes(v.op);
+  const regF = [{ k: 'op', label: '演算の形', t: 'sel', d: '=', o: [['=', '…=…'], ['+', '…=…+…'], ['-', '…=…-…'], ['*', '…=…*…'], ['/', '…=…/…'], ['DIV', '…=…DIV…'], ['MOD', '…=…MOD…'], ['()', '…=(…)']] }]
+    .concat(term3('l', '左辺', 'R', '1'), term3('a', '右辺', 'K', '0'), term3('b', '右辺の2つ目', 'K', '1', binop));
+  // 条件式：項 比較 項（かつ／または もう1つ）。日本語表示は ｶﾂ・ﾏﾀﾊ（実データで確認）。「直接入力」で式を丸ごと書くこともできる
+  const cmpO = [['=', '＝'], ['<>', '≠（<>）'], ['>', '＞'], ['<', '＜'], ['>=', '≧（>=）'], ['<=', '≦（<=）'], ['', '比べない（左辺だけ）']];
+  const clauseF = (i, show) => {
+    const cmpShow = (v) => (!show || show(v)) && v['c' + i + 'c'] !== '';
+    return [].concat(term3('c' + i + 'l', i === 1 ? '左辺' : '2つ目の左辺', 'R', '1', show, 1),
+      [{ k: 'c' + i + 'c', label: i === 1 ? '比べ方' : '2つ目の比べ方', t: 'sel', d: '=', o: cmpO, when: show }],
+      term3('c' + i + 'r', i === 1 ? '右辺' : '2つ目の右辺', 'K', '1', cmpShow, 2));
+  };
+  const condFs = [].concat(clauseF(1), [{ k: 'cj', label: '条件を足す', t: 'sel', d: '', o: [['', 'しない'], ['AND', jp ? 'ｶﾂ（AND）' : 'AND（かつ）'], ['OR', jp ? 'ﾏﾀﾊ（OR）' : 'OR（または）']] }], clauseF(2, (v) => v.cj !== ''));
+  const condStr = (v) => {
+    const one = (i) => { const l = rt(v['c' + i + 'lt'], v['c' + i + 'ln'], v['c' + i + 'lj']), c = v['c' + i + 'c']; return c === '' ? l : l + c + rt(v['c' + i + 'rt'], v['c' + i + 'rn'], v['c' + i + 'rj']); };
+    return one(1) + (v.cj ? ' ' + (v.cj === 'AND' ? (jp ? 'ｶﾂ' : 'AND') : (jp ? 'ﾏﾀﾊ' : 'OR')) + ' ' + one(2) : '');
+  };
   return [
     { g: '移動', items: [
       { id: 'mj', label: '関節移動', desc: '位置データなしで追加できます（未教示の位置の枠を作ります）', f: [{ k: 'speed', label: '速度（%）', t: 'num', d: 100 }].concat(termF), build: (v) => [(jp ? 'ｶｸｼﾞｸ ' : 'J ') + P(x.pos()) + ' ' + plNum(v.speed, 100) + '% ' + term(v) + '    ;'] },
@@ -1403,8 +1434,10 @@ PAL.fanuc = (x) => {
       { id: 'mc', label: '円弧移動', desc: '経由点と終点の、2つの位置が要ります（どちらも未教示で作ります）', f: spdF.concat(termF), build: (v) => { const a = x.pos(), b = x.pos(); return [(jp ? 'ｴﾝｺ ' : 'C ') + P(a) + '    \n    :  ' + P(b) + ' ' + sp(v) + ' ' + term(v) + '    ;']; } }
     ] },
     G(1, 'レジスタ', 1, [
-      { id: 'reg', label: 'レジスタ代入', desc: '右辺は書いたまま入れます（例 0、' + R(2) + '+1）', f: [{ k: 'n', label: 'レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値・式', t: 'txt', d: '0' }], build: (v) => [ln(R(rn(v, 'n', 1)) + '=' + (v.val || '0'))] },
-      { id: 'pr', label: '位置レジスタ代入', desc: '右辺は書いたまま入れます', f: [{ k: 'n', label: '位置レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値・式', t: 'txt', d: PRg(2) }], build: (v) => [ln(PRg(rn(v, 'n', 1)) + '=' + (v.val || ''))] }
+      { id: 'reg', label: 'レジスタ命令（…=…）', desc: '実機と同じ順に選びます：演算の形 → 左辺の種類 → 右辺の種類。種類は ﾚｼﾞ・ｲﾁﾚｼﾞ・ｲﾁﾚｼﾞ[i,j]・ﾓｼﾞﾚｼﾞ・定数・入出力・直接入力', f: regF, build: (v) => {
+        const l = rt(v.lt, v.ln, v.lj), a = rt(v.at, v.an, v.aj), b = rt(v.bt, v.bn, v.bj);
+        return [ln(l + '=' + (v.op === '=' ? a : v.op === '()' ? '(' + a + ')' : a + (/^[A-Z]/.test(v.op) ? ' ' + v.op + ' ' : v.op) + b))];
+      } }
     ]),
     G(2, 'I/O', 1, [
       { id: 'dout', label: 'DO / RO（出力）', f: sig(['DO', 'RO']).concat([stF]), build: (v) => [ln(sigTxt(v))] },
@@ -1413,16 +1446,16 @@ PAL.fanuc = (x) => {
       { id: 'ao', label: 'AO（アナログ出力）', f: [{ k: 'n', label: 'AO 番号', t: 'num', d: 1 }, { k: 'val', label: '値', t: 'txt', d: '0' }], build: (v) => [ln('AO[' + rn(v, 'n', 1) + ']=' + (v.val || '0'))] }
     ]),
     G(3, 'モシ/センタク', 1, [
-      { id: 'cjmp', label: '条件ジャンプ', desc: '条件は書いたまま入れます（例 ' + R(1) + '=1、DI[3]=ON）', f: [condF(R(1) + '=1'), labF], build: (v) => [ln(IFW + v.cond + ',' + JMP + lbl(v))] },
-      { id: 'ccall', label: '条件つき呼び出し', f: [condF(R(1) + '=1'), { k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln(IFW + v.cond + ',' + CALLW + (v.prog || 'PROG'))] },
-      { id: 'if', label: 'IF THEN ENDIF', desc: '7DC3 系列以降のソフトで使えます。間に入れる命令は、あとから追加します', f: [condF(R(1) + '=1'), { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => [ln('IF (' + v.cond + ') THEN')].concat(v.els === 'yes' ? [ln('ELSE')] : [], [ln('ENDIF')]) },
+      { id: 'cjmp', label: '条件ジャンプ', desc: '条件を組み立てます（左辺・比べ方・右辺。かつ／または も足せます。「直接入力」で式を丸ごと書くこともできます）', f: [...condFs, labF], build: (v) => [ln(IFW + condStr(v) + ',' + JMP + lbl(v))] },
+      { id: 'ccall', label: '条件つき呼び出し', f: [...condFs, { k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln(IFW + condStr(v) + ',' + CALLW + (v.prog || 'PROG'))] },
+      { id: 'if', label: 'IF THEN ENDIF', desc: '7DC3 系列以降のソフトで使えます。間に入れる命令は、あとから追加します', f: [...condFs, { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => [ln('IF (' + condStr(v) + ') THEN')].concat(v.els === 'yes' ? [ln('ELSE')] : [], [ln('ENDIF')]) },
       { id: 'sel', label: 'センタク（値でジャンプ）', desc: '1行目です。値を足すときは、続けて追加します（日本語表示は ｾﾝﾀｸ。実データで確認）', f: [{ k: 'n', label: 'レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値', t: 'num', d: 1 }, labF], build: (v) => [ln((jp ? 'ｾﾝﾀｸ ' : 'SELECT ') + R(rn(v, 'n', 1)) + '=' + rn(v, 'val', 1) + ',' + JMP + lbl(v))] }
     ]),
     G(4, '待機', 1, [
       { id: 'wt', label: '時間待ち', f: [{ k: 'sec', label: '秒', t: 'num', d: 1 }], build: (v) => [ln(WAITW + plF(v.sec, 2, 1) + '(sec)')] },
       { id: 'din', label: '入力待ち', f: sig(['DI', 'RI', 'DO', 'RO']).concat([stF]), build: (v) => [ln(WAITW + sigTxt(v))] },
       { id: 'dinto', label: '入力待ち（時間切れでジャンプ）', desc: '待つ時間の長さは、システム設定（待機命令時間制限）で決まります', f: sig(['DI', 'RI']).concat([stF, labF]), build: (v) => [ln(WAITW + sigTxt(v) + ' ' + (jp ? 'ｼﾞｶﾝｷﾞﾚ' : 'TIMEOUT') + ',' + lbl(v))] },
-      { id: 'wcond', label: '条件待ち', f: [condF(R(1) + '=1')], build: (v) => [ln(WAITW + v.cond)] }
+      { id: 'wcond', label: '条件待ち', f: [...condFs], build: (v) => [ln(WAITW + condStr(v))] }
     ]),
     G(5, 'ジャンプ/ラベル', 1, [
       { id: 'lbl', label: 'ラベル', f: [{ k: 'lab', label: 'ラベル番号', t: 'num', d: x.nextLab() }, { k: 'name', label: 'コメント（省略可）', t: 'txt', d: '', ph: '半角16文字まで' }], build: (v) => [ln((jp ? 'ﾗﾍﾞﾙ[' : 'LBL[') + rn(v, 'lab', 1) + (v.name ? ':' + v.name : '') + ']')] },
@@ -1438,7 +1471,7 @@ PAL.fanuc = (x) => {
       { id: 'msg', label: 'メッセージ', desc: '日本語表示は ﾒｯｾｰｼﾞ[ ]（実データで確認）', f: [{ k: 'text', label: '文', t: 'txt', d: '' }], build: (v) => [ln((jp ? 'ﾒｯｾｰｼﾞ[' : 'MESSAGE[') + (v.text || '') + ']')] }
     ]),
     G(2, 'スキップ', 2, [
-      { id: 'skipc', label: 'スキップ条件', desc: '日本語表示は ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ（実データで確認）。移動の「ｽｷｯﾌﾟ,ﾗﾍﾞﾙ」付加は、行を編集して付けます', f: [condF('DI[1]=' + (jp ? 'ｵﾝ' : 'ON'))], build: (v) => [ln((jp ? 'ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ ' : 'SKIP CONDITION ') + v.cond)] }
+      { id: 'skipc', label: 'スキップ条件', desc: '日本語表示は ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ（実データで確認）。移動の「ｽｷｯﾌﾟ,ﾗﾍﾞﾙ」付加は、行を編集して付けます', f: [...condFs], build: (v) => [ln((jp ? 'ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ ' : 'SKIP CONDITION ') + condStr(v))] }
     ]),
     G(3, '付加設定', 2),
     G(4, '位置補正/座標系', 2),
@@ -1500,10 +1533,40 @@ PAL.yaskawa = (x) => {
     { id: 'sfton', label: 'SFTON（シフト開始）', f: [num('n', 'P変数の番号', 0)], build: (v) => ['SFTON P' + pad(Math.round(plNum(v.n, 0)), 3)] },
     { id: 'sftof', label: 'SFTOF（シフト終了）', f: [], build: () => ['SFTOF'] }
   ];
-  const all = groups.flatMap((g) => g.items).concat(extra), by = (id) => all.find((q) => q.id === id);
+  // ---- 演算・条件の組立式（変数の種類を選んで組み立てる） ----
+  const vt = (t, n) => { n = String(n == null ? '' : n).trim(); if (t === 'K' || t === 'RAW') return n || (t === 'K' ? '0' : ''); if (t === 'ON' || t === 'OFF') return t; if (t === 'IN' || t === 'OT') return t + '#(' + (n || 1) + ')'; return t + pad(Math.max(0, Math.round(+n || 0)), 3); };
+  const VARS = [['B', 'B（バイト）'], ['I', 'I（整数）'], ['D', 'D（倍精度）'], ['R', 'R（実数）'], ['S', 'S（文字列）'], ['P', 'P（位置）'], ['LB', 'LB（ローカル B）'], ['LI', 'LI（ローカル I）'], ['LD', 'LD（ローカル D）'], ['LR', 'LR（ローカル R）'], ['LP', 'LP（ローカル P）']];
+  const vOpts = (mode) => VARS.concat(mode ? [['K', '定数']] : [], mode === 2 ? [['IN', 'IN#（入力）'], ['OT', 'OT#（出力）'], ['ON', 'ON'], ['OFF', 'OFF']] : [], mode ? [['RAW', '直接入力']] : []);
+  const vF = (p, label, def, dn, show, mode) => [{ k: p + 't', label: label + 'の種類', t: 'sel', d: def, o: vOpts(mode), when: show }, { k: p + 'n', label: label + 'の番号・値', t: 'txt', d: dn, when: show }];
+  const getv = (v, p) => vt(v[p + 't'], v[p + 'n']);
+  const cmpO = [['=', '＝'], ['<>', '≠（<>）'], ['>', '＞'], ['<', '＜'], ['>=', '≧（>=）'], ['<=', '≦（<=）']];
+  const clauseF = (i, show) => [].concat(vF('c' + i + 'l', i === 1 ? '左辺' : '2つ目の左辺', 'B', '0', show, 2), [{ k: 'c' + i + 'c', label: i === 1 ? '比べ方' : '2つ目の比べ方', t: 'sel', d: '=', o: cmpO, when: show }], vF('c' + i + 'r', i === 1 ? '右辺' : '2つ目の右辺', 'K', '0', show, 2));
+  const clauseS = (v, i) => getv(v, 'c' + i + 'l') + v['c' + i + 'c'] + getv(v, 'c' + i + 'r');
+  const cond1F = clauseF(1);
+  const cond2F = [].concat(clauseF(1), [{ k: 'cj', label: '条件を足す', t: 'sel', d: '', o: [['', 'しない'], ['ANDEXP', 'ANDEXP（かつ）'], ['OREXP', 'OREXP（または）']] }], clauseF(2, (v) => v.cj !== ''));
+  const cond2S = (v) => clauseS(v, 1) + (v.cj ? ' ' + v.cj + ' ' + clauseS(v, 2) : '');
+  const elsF = { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] };
+  const OPS = ['SET', 'ADD', 'SUB', 'MUL', 'DIV', 'AND', 'OR', 'XOR', 'NOT', 'SQRT', 'SIN', 'COS', 'ATAN'];
+  const pv = (p, label) => [{ k: p + 't', label: label + 'の種類', t: 'sel', d: 'P', o: [['P', 'P'], ['LP', 'LP'], ['BP', 'BP'], ['EX', 'EX']] }, { k: p + 'n', label: label + 'の番号', t: 'num', d: 0 }];
+  const mine = [
+    { id: 'calc', label: '演算（SET・ADD・SUB…）', desc: '「命令 結果の変数 値」の形です。値は変数でも定数でも', f: [{ k: 'op', label: '命令', t: 'sel', d: 'SET', o: OPS.map((o) => [o, o]) }].concat(vF('d', '結果の変数', 'B', '0', null, 0), vF('a', '値', 'K', '0', null, 1)), build: (v) => [v.op + ' ' + getv(v, 'd') + ' ' + getv(v, 'a')] },
+    { id: 'expr', label: '式で代入（SET … EXPRESS）', desc: '例：SET B000  EXPRESS B001 + B005 + 2（項は3つまで）', f: [].concat(vF('d', '結果の変数', 'B', '0', null, 0), vF('a', '1つ目', 'B', '1', null, 1),
+      [{ k: 'o1', label: '演算（1）', t: 'sel', d: '', o: [['', 'なし'], ['+', '＋'], ['-', '－'], ['*', '×'], ['/', '÷']] }], vF('b', '2つ目', 'K', '1', (v) => v.o1 !== '', 1),
+      [{ k: 'o2', label: '演算（2）', t: 'sel', d: '', o: [['', 'なし'], ['+', '＋'], ['-', '－'], ['*', '×'], ['/', '÷']], when: (v) => v.o1 !== '' }], vF('c', '3つ目', 'K', '1', (v) => v.o1 !== '' && v.o2 !== '', 1)),
+      build: (v) => ['SET ' + getv(v, 'd') + '  EXPRESS ' + getv(v, 'a') + (v.o1 ? ' ' + v.o1 + ' ' + getv(v, 'b') + (v.o2 ? ' ' + v.o2 + ' ' + getv(v, 'c') : '') : '')] },
+    { id: 'incdec', label: 'INC / DEC（1増減）', f: [{ k: 'op', label: '命令', t: 'sel', d: 'INC', o: [['INC', 'INC（+1）'], ['DEC', 'DEC（-1）']] }].concat(vF('d', '変数', 'B', '0', null, 0)), build: (v) => [v.op + ' ' + getv(v, 'd')] },
+    { id: 'sete', label: 'SETE（位置変数の軸を設定）', desc: '例：SETE P000 (1) 0', f: [].concat(pv('p', '位置変数'), [{ k: 'ax', label: '軸の番号', t: 'num', d: 1 }], vF('a', '値', 'K', '0', null, 1)), build: (v) => ['SETE ' + vt(v.pt, v.pn) + ' (' + Math.round(plNum(v.ax, 1)) + ') ' + getv(v, 'a')] },
+    { id: 'gete', label: 'GETE（位置変数の軸を取り出す）', desc: '例：GETE LD000 LP010 (1)', f: [].concat(vF('d', '結果の変数', 'D', '0', null, 0), pv('p', '位置変数'), [{ k: 'ax', label: '軸の番号', t: 'num', d: 1 }]), build: (v) => ['GETE ' + getv(v, 'd') + ' ' + vt(v.pt, v.pn) + ' (' + Math.round(plNum(v.ax, 1)) + ')'] },
+    { id: 'cjump', label: 'JUMP *NAME IF …', desc: '従来の書き方：JUMP *NAME IF B000=1（条件は1つ）', f: [{ k: 'name', label: '飛び先のラベル', t: 'lab', d: '' }].concat(cond1F), build: (v) => ['JUMP *' + (v.name || 'LABEL1') + ' IF ' + clauseS(v, 1)] },
+    { id: 'cjumpexp', label: 'JUMP *NAME IFEXPRESS …', desc: '式で書く形：JUMP *NAME IFEXPRESS I005>=1 ANDEXP I005<=3', f: [{ k: 'name', label: '飛び先のラベル', t: 'lab', d: '' }].concat(cond2F), build: (v) => ['JUMP *' + (v.name || 'LABEL1') + ' IFEXPRESS ' + cond2S(v)] },
+    { id: 'ifthen', label: 'IFTHEN … ENDIF', desc: '従来の書き方：IFTHEN B000=1（条件は1つ）。間に入れる命令は、あとから追加します', f: cond1F.concat([elsF]), build: (v) => ['IFTHEN ' + clauseS(v, 1)].concat(v.els === 'yes' ? ['ELSE'] : [], ['ENDIF']) },
+    { id: 'ifexp', label: 'IFTHENEXP … ENDIF', desc: '式で書く形（新しい機種向け）：IFTHENEXP LB019=1 ANDEXP LB002>0', f: cond2F.concat([elsF]), build: (v) => ['IFTHENEXP ' + cond2S(v)].concat(v.els === 'yes' ? ['ELSE'] : [], ['ENDIF']) },
+    { id: 'whileexp', label: 'WHILEEXP … ENDWHILE', f: cond2F, build: (v) => ['WHILEEXP ' + cond2S(v), 'ENDWHILE'] }
+  ];
+  const all = mine.concat(groups.flatMap((g) => g.items).concat(extra)), by = (id) => all.find((q) => q.id === id);
   // 実機の操作盤のカテゴリボタンの並び：入出力・制御・作業・移動・演算・シフト・その他
-  const cats = [['入出力', ['dout', 'pulse', 'wait']], ['制御', ['label', 'jump', 'cjump', 'call', 'timer', 'ifthen', 'ifexp', 'whileexp', 'nop', 'end']], ['作業', ['arcon', 'arcof', 'wvon', 'wvof']],
-    ['移動', ['movj', 'movl', 'movc']], ['演算', ['calc', 'incdec']], ['シフト', ['sfton', 'sftof']], ['その他', ['cmt']]];
+  const cats = [['入出力', ['dout', 'pulse', 'wait']], ['制御', ['label', 'jump', 'cjump', 'cjumpexp', 'call', 'timer', 'ifthen', 'ifexp', 'whileexp', 'nop', 'end']], ['作業', ['arcon', 'arcof', 'wvon', 'wvof']],
+    ['移動', ['movj', 'movl', 'movc']], ['演算', ['calc', 'expr', 'incdec', 'sete', 'gete']], ['シフト', ['sfton', 'sftof']], ['その他', ['cmt']]];
   return cats.map(([g, ids]) => ({ g, items: ids.map(by).filter(Boolean) }));
 };
 
