@@ -140,6 +140,39 @@
   .icard{background:var(--surface-2);border-radius:8px;padding:10px;margin-bottom:10px}
   .icard .fgrid{margin-bottom:8px}
   .rawmod{color:var(--text-faint);font-size:12px}
+  /* ---- 編集：ツールバー・命令一覧のウィンドウ ---- */
+  .tb{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 8px;background:var(--surface-2);border-bottom:1px solid var(--border);font:12px var(--sans)}
+  .tb .sp{flex:1}
+  .tb-b{background:var(--surface-3);color:var(--text);border:1px solid var(--border);border-radius:5px;padding:2px 9px;cursor:pointer;font-size:12px}
+  .tb-b:hover:not(:disabled){border-color:var(--accent)}
+  .tb-b:disabled{opacity:.4;cursor:default}
+  .tb .dirty{color:var(--accent);font-size:12px;margin-right:4px}
+  .edl{display:flex;align-items:center;gap:6px;padding:4px 8px;background:var(--surface-2);border-bottom:1px solid var(--border);color:var(--text-dim);font-size:12px}
+  .edl input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--accent);border-radius:5px;padding:3px 6px;color:var(--text);font:13px var(--mono)}
+  .tab .dot{color:var(--accent);font-size:10px}
+  ul.iss{margin:2px 0 0 16px;padding:0;font-size:12px;color:var(--text-dim)} ul.iss a{color:var(--accent)}
+  #pal{position:fixed;right:24px;top:132px;width:340px;max-width:calc(100vw - 16px);max-height:72vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--accent);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.5);z-index:60}
+  #pal[hidden]{display:none}
+  #pal-h{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:var(--surface-3);border-radius:9px 9px 0 0;cursor:move;user-select:none;touch-action:none;font-size:13px}
+  .pal-x{background:none;border:0;color:var(--text-dim);font-size:18px;line-height:1;cursor:pointer;padding:0 4px}
+  #pal-body{overflow:auto;padding:8px 10px 10px}
+  .pal-g{margin:8px 0 4px;font-size:11px;font-weight:600;color:var(--text-dim);letter-spacing:.06em}
+  .pal-grid{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+  .pal-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+  .pal-q{width:100%;margin:0 0 8px;background:#0F1318;border:1px solid var(--border);border-radius:5px;padding:5px 8px;color:var(--text);font:13px var(--sans)}
+  .pal-tabs.two{grid-template-columns:1fr 1fr}
+  .pal-pg{grid-column:1/-1;margin:6px 0 0;font-size:11px;font-weight:600;color:var(--text-dim);letter-spacing:.06em;border-bottom:1px solid var(--border)}
+  .pal-tab{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:5px 4px;cursor:pointer;font-size:12.5px;text-align:center}
+  .pal-tab.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+  .pal-tab.sub{color:var(--text-dim)} .pal-tab:disabled{opacity:.4;cursor:default}
+  .pal-i{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;padding:5px 7px;text-align:left;cursor:pointer;font-size:12.5px}
+  .pal-i:hover{border-color:var(--accent);background:var(--surface-3)}
+  .pal-back{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;font-size:12px}
+  .pal-it{font-weight:600;margin:6px 0 4px}
+  .pf{display:flex;flex-direction:column;gap:2px;margin-bottom:7px;font-size:12px;color:var(--text-dim)}
+  .pf input,.pf select,#pal-body textarea{background:#0F1318;border:1px solid var(--border);border-radius:5px;padding:4px 6px;color:var(--text);font:13px var(--sans);min-width:0;width:100%}
+  #pal-body textarea{font:13px var(--mono)}
+  .pal-act{margin-top:10px}
 </style>
 
 <header>
@@ -163,6 +196,7 @@
 </main>
 <footer>T-PenNyar — MIT License / キー操作：↑↓ PageUp/PageDown Home End ・ Enter（JUMP・CALL先へ） ・ Esc（戻る）<br>FANUC・安川電機・NACHI（不二越）は各社の商標または登録商標です。本アプリは各メーカーとは関係のない、個人が作ったツールです。読み込んだファイルはこのブラウザの中だけで処理し、外部には送りません。</footer>
 <div id="toast"></div>
+<div id="pal" hidden><div id="pal-h"><b id="pal-t">命令一覧</b><button class="pal-x" data-ed="palclose" title="閉じる（Insert）">×</button></div><div id="pal-body"></div></div>
 
 <dialog id="neko-dlg">
   <h3>猫設定</h3>
@@ -584,8 +618,8 @@ function readFanucLs(text, prof){
     if (sec === 'ATTR') { const m = ca && raw.match(ca); if (m) prog.comment = m[1]; }
     else if (sec === 'MN') {
       const m = raw.match(/^\s*(\d+):(.*)$/);
-      if (m) { cur = { no: +m[1], text: m[2].replace(/\s+$/, '') }; prog.lines.push(cur); }
-      else if (cur && raw.trim() !== '') cur.text += ' ' + raw.trim().replace(/^:\s*/, '');   // 続き行の先頭の「:」は取り除く
+      if (m) { cur = { no: +m[1], text: m[2].replace(/\s+$/, ''), raw: [m[2]] }; prog.lines.push(cur); }   // raw：書き戻し用に、元の行（続き行を含む）を残す
+      else if (cur && raw.trim() !== '') { cur.text += ' ' + raw.trim().replace(/^:\s*/, ''); cur.raw.push(raw); }   // 続き行の先頭の「:」は取り除く
     } else if (sec === 'POS') posLines.push(raw);
   }
   const re = /([^\s\[\]{}]+)\[(\d+)(?::([^\]]*))?\]\s*\{([\s\S]*?)\}\s*;/g;
@@ -642,6 +676,7 @@ function parseProgram(text, fname, prof){
   const prog = type === 'fanuc-ls' ? readFanucLs(text, prof) : type === 'yaskawa-jbi' ? readYaskawaJbi(text) : readPlain(text, fname, prof);
   prog.prof = prof; prog.fname = fname; prog.struct = type;
   analyze(prog, prof);
+  if (type === 'yaskawa-jbi') prog.lines.forEach((ln) => { const c = (ln.posRefs || []).find((k) => /^(?:C|BC|EC)\d+$/.test(k)) || (ln.text.match(/(?<![A-Z])(?:C|BC|EC)\d{5}\b/) || [])[0]; if (c) ln.cOrig = +c.replace(/\D/g, ''); });   // 位置の元の番号（編集して書き戻すとき、位置データを引き継ぐ）
   const pf = compile(prof).posFile;
   if (pf && pf.detect.test(text.replace(/^﻿/, '').slice(0, 300))) readPoseFile(prog, pf);
   return prog;
@@ -681,7 +716,7 @@ function analyze(prog, prof){
   const c = compile(prof); prog.labels = {}; prog.moves = 0;
   prog.lines.forEach((ln, i) => {
     const t = ln.text, tr = t.trim();
-    ln.kind = 'normal';
+    ln.kind = 'normal'; delete ln.nav; delete ln.posRefs; delete ln.step; delete ln.rowCls; delete ln.indent;   // 編集後の再解析で、前の結果を持ち越さない
     for (const k of c.kinds) if (k.re.test(t)) { ln.kind = k.kind; break; }
     if (ln.kind === 'motion') prog.moves++;
     if (ln.kind !== 'comment') {
@@ -1115,7 +1150,7 @@ function genRunSteps(steps, ctx, G){
 // ヘッダと位置の部分は「そのまま保持する部分」。本体の行だけを、共通の命令列から作った行に差し替える。
 function captureTemplate(prog, text, fname){
   const eol = /\r\n/.test(text) ? '\r\n' : '\n', lines = text.replace(/(\r?\n)+$/, '').split(/\r?\n/);
-  const base = { maker: prog.prof.id, fname, eol, enc: prog.enc || 'Shift-JIS' };
+  const base = { maker: prog.prof.id, fname, eol, enc: prog.encoding || prog.enc || 'Shift-JIS' };
   if (prog.struct === 'fanuc-ls') {
     const iMN = lines.findIndex((l) => /^\/MN\b/.test(l)), iPOS = lines.findIndex((l) => /^\/POS\b/.test(l));
     if (iMN < 0 || iPOS < iMN) return null;
@@ -1155,6 +1190,396 @@ function flowToProgram(flow, makerId, tpl, gopts){
   genRunSteps(flow.steps, ctx, G);
   const r = G.finish(ctx, flow, tpl); r.warnings = ctx.warn; if (tpl) r.warnings.unshift('雛形「' + tpl.fname + '」のヘッダと位置の部分を使っています'); r.usedTemplate = !!tpl; return r;
 }
+// ============ 編集（追加・削除・複製・移動）と、ファイルへの書き戻し ============
+// 画面に出している行（p.lines）を編集して、ヘッダ・位置の部分は元のまま使って書き戻す。
+const snapLines = (p) => p.lines.map((l) => ({ text: l.text, raw: l.raw ? l.raw.slice() : null, cOrig: l.cOrig == null ? null : l.cOrig }));
+function editInit(p){ if (!p.edit) p.edit = { undo: [], redo: [], dirty: false }; return p.edit; }
+function editPush(p){ const e = editInit(p); e.undo.push(snapLines(p)); if (e.undo.length > 200) e.undo.shift(); e.redo = []; e.dirty = true; }
+function refreshLines(p){
+  p.lines.forEach((l, i) => { l.no = p.struct === 'yaskawa-jbi' ? i : i + 1; }); analyze(p, p.prof);
+  if (p.struct === 'yaskawa-jbi') {   // ステップ番号は、書き出したときの位置の連番（移動の順）に振り直す
+    let k = 0;
+    p.lines.forEach((l) => {
+      if (!(l.cOrig != null || (l.kind === 'motion' && /^MOV[JLCS]\b/.test(l.text)))) return;
+      if (l.step != null) l.step = k;
+      k += Math.max(1, (l.text.match(/(?<![A-Z])C\d{5}\b/g) || []).length);
+    });
+  }
+}
+function editRestore(p, snap){ p.lines = snap.map((s) => { const l = { text: s.text }; if (s.raw) l.raw = s.raw.slice(); if (s.cOrig != null) l.cOrig = s.cOrig; return l; }); refreshLines(p); }
+function editUndo(p){ const e = p.edit; if (!e || !e.undo.length) return false; e.redo.push(snapLines(p)); editRestore(p, e.undo.pop()); return true; }
+function editRedo(p){ const e = p.edit; if (!e || !e.redo.length) return false; e.undo.push(snapLines(p)); editRestore(p, e.redo.pop()); return true; }
+
+// 文字列から行を作る。FANUC は続き行（「:」で始まる行）を含む複数行の原文も受け付ける
+function lineFromRaw(p, rawStr){
+  const rs = String(rawStr).split('\n');
+  if (p.struct !== 'fanuc-ls') return { text: rs.join(' ').replace(/\s+$/, '') };
+  return { text: rs.map((r, i) => (i ? r.trim().replace(/^:\s*/, '') : r.replace(/\s+$/, ''))).join(' '), raw: rs };
+}
+const cloneLine = (l) => { const n = { text: l.text }; if (l.raw) n.raw = l.raw.slice(); if (l.cOrig != null) n.cOrig = l.cOrig; return n; };
+function editInsert(p, at, rawLines){ editPush(p); const ls = rawLines.map((r) => lineFromRaw(p, r)); p.lines.splice(at, 0, ...ls); refreshLines(p); return ls.length; }
+function editDelete(p, from, count){ editPush(p); p.lines.splice(from, count); refreshLines(p); }
+function editDup(p, from, count){ editPush(p); const src = p.lines.slice(from, from + count).map(cloneLine); p.lines.splice(from + count, 0, ...src); refreshLines(p); }
+function editMove(p, from, count, dir){
+  const to = from + dir; if (to < 0 || to + count > p.lines.length) return false;
+  editPush(p); const seg = p.lines.splice(from, count); p.lines.splice(to, 0, ...seg); refreshLines(p); return true;
+}
+function editSetText(p, i, rawStr){ editPush(p); const nl = lineFromRaw(p, rawStr); if (p.lines[i].cOrig != null) nl.cOrig = p.lines[i].cOrig; p.lines[i] = nl; refreshLines(p); }
+
+// ブロック（IF…ENDIF など）の範囲。開始の行から終わりの行までの行数を返す（ブロックでなければ 1）
+const BLOCKS = {
+  fanuc: { open: /^\s*(?:IF\s*\(.*\)\s*THEN|FOR\s.*)\s*;?\s*$/, mid: /^\s*ELSE\s*;?\s*$/, close: /^\s*(?:ENDIF|ENDFOR)\s*;?\s*$/ },
+  yaskawa: { open: /^(?:IFTHEN|IFTHENEXP|WHILE|WHILEEXP)\b/, mid: /^(?:ELSE|ELSEIF|ELSEIFEXP)\b/, close: /^(?:ENDIF|ENDWHILE)\b/ },
+  nachi: { open: /^\s*(?:IF\b(?!.*\bTHEN\b)|WHILE\b)/, mid: /^\s*(?:ELSEIF|ELSE)\b/, close: /^\s*(?:ENDIF|ENDW)\b/ }
+};
+function blockRange(p, i){
+  const B = BLOCKS[p.prof.id]; if (!B || !B.open.test(p.lines[i].text)) return 1;
+  let d = 0;
+  for (let j = i; j < p.lines.length; j++) { const t = p.lines[j].text; if (B.open.test(t)) d++; else if (B.close.test(t)) { d--; if (d === 0) return j - i + 1; } }
+  return 1;
+}
+
+// 編集後の確認：飛び先のラベル・ブロックの対応・長さの制限
+function editIssues(p){
+  const out = [], B = BLOCKS[p.prof.id], c = compile(p.prof), seen = {};
+  p.lines.forEach((l, i) => {
+    if (l.kind !== 'comment') for (const re of c.labelDefs) { const m = l.text.trim().match(re); if (m) { if (seen[m[1]] != null) out.push({ i, msg: 'ラベル「' + m[1] + '」が重複しています' }); seen[m[1]] = i; break; } }
+    if (l.nav && l.nav.type === 'label' && p.labels[l.nav.key] == null) out.push({ i, msg: 'ジャンプ先のラベル「' + l.nav.key + '」がありません' });
+    if (p.prof.id === 'yaskawa') {
+      if (l.kind === 'label' && strW(l.text.slice(1).split(/\s/)[0]) > 8) out.push({ i, msg: 'ラベルが半角8文字を超えています' });
+      if (l.kind === 'comment' && strW(l.text.slice(1)) > 32) out.push({ i, msg: 'コメントが半角32文字を超えています' });
+    }
+  });
+  if (B) {
+    let d = 0;
+    p.lines.forEach((l, i) => { if (B.open.test(l.text)) d++; else if (B.close.test(l.text)) { d--; if (d < 0) { out.push({ i, msg: '対応する開始のない、終わりの命令です' }); d = 0; } } });
+    if (d > 0) out.push({ i: p.lines.length - 1, msg: d + ' 個のブロックが閉じていません' });
+  }
+  return out;
+}
+
+// 新しい位置の番号（FANUC・NACHI）。使われている番号と、位置データにある番号の最大＋1
+function nextPos(p, progs){
+  let m = 0; const take = (k) => { const n = +String(k).replace(/\D/g, ''); if (n > m) m = n; };
+  Object.keys(p.pos || {}).forEach(take); p.lines.forEach((l) => (l.posRefs || []).forEach(take));
+  if (p.prof.posFile) { const pf = (progs || []).find((q) => q.isPose && q.poseBase === baseOf(p.fname)); if (pf) Object.keys(pf.poseData).forEach(take); }
+  return m + 1;
+}
+
+// ---- 書き戻し ----
+const fanucPosBlock = (q, jp, cfg) => (jp ? 'ｲﾁ' : 'P') + '[' + q + ']{\n   GP1:\n\tUF : F, UT : F,\t\t' + cfg + " : 'N D B, 0, 0, 0',\n\tX = ********  mm,\tY = ********  mm,\tZ = ********  mm,\n\tW = ******** deg,\tP = ******** deg,\tR = ******** deg\n};";
+function serializeFanuc(p, tpl){
+  const body = p.lines.map((l, i) => { const r = l.raw || [l.text]; return [String(i + 1).padStart(4) + ':' + r[0]].concat(r.slice(1)).join('\n'); });
+  const have = new Set(Object.keys(p.pos).map((k) => +k.replace(/\D/g, ''))), used = new Set();
+  p.lines.forEach((l) => (l.posRefs || []).forEach((k) => used.add(+k.replace(/\D/g, ''))));
+  const add = [...used].filter((n) => !have.has(n)).sort((a, b) => a - b), t0 = tpl.tail.join('\n');
+  const jp = /ｲﾁ\[\d+\]\{/.test(t0) || !/\bP\[\d+\]\{/.test(t0), cfg = /ｹｲﾀｲ/.test(t0) || !/CONFIG/.test(t0) ? 'ｹｲﾀｲ' : 'CONFIG';
+  const tail = tpl.tail.slice(), iEnd = tail.map((x) => x.trim()).lastIndexOf('/END');
+  const blocks = add.map((q) => fanucPosBlock(q, jp, cfg));
+  if (iEnd >= 0) tail.splice(iEnd, 0, ...blocks); else tail.push(...blocks, '/END');
+  return { text: tpl.head.join('\n') + '\n' + (body.length ? body.join('\n') + '\n' : '') + tail.join('\n') + '\n', added: add.length };
+}
+
+function serializeYaskawa(p, tpl){
+  const H = tpl.head.slice(), iP = H.findIndex((l) => /^\/\/\/PULSE\b/.test(l));
+  const posRe = /^(C|BC|EC)(\d{5})=(.*)$/;
+  // 位置のデータを、番号順に取り出す（ツールの切替つき）
+  const ent = { C: {}, BC: {}, EC: {} }; let tool = null, initTool = null, pre, post = [];
+  const toolOf = (l) => { const m = l.match(/^\/\/\/TOOL\s+(\d+)/); return m ? +m[1] : null; };
+  if (iP >= 0) {
+    pre = H.slice(0, iP + 1); for (const l of pre) { const t = toolOf(l); if (t != null) initTool = t; } tool = initTool;
+    let j = iP + 1;
+    for (; j < H.length; j++) {
+      const l = H[j], m = l.match(posRe), t = toolOf(l);
+      if (m) ent[m[1]][+m[2]] = { vals: m[3], tool }; else if (t != null) tool = t; else break;
+    }
+    post = H.slice(j);
+  } else { pre = H.slice(0, H.length); post = []; }
+  const hasBC = Object.keys(ent.BC).length > 0 || /BS/.test(H.find((l) => /^\/\/\/GROUP1/.test(l)) || ''), hasEC = Object.keys(ent.EC).length > 0 || /ST/.test(H.find((l) => /^\/\/\/GROUP[12]/.test(l) && /ST/.test(l)) || '');
+  const firstMove = p.lines.find((l) => l.cOrig != null && l.kind === 'motion'), order = firstMove ? ((firstMove.text.match(/\b(?:EC|BC|C)\d{5}\b/g) || []).map((x) => x.replace(/\d+/, '')).filter((x, i, a) => a.indexOf(x) === i)) : [];
+  const ord = order.length ? order : ['C'].concat(hasBC ? ['BC'] : []).concat(hasEC ? ['EC'] : []);
+  const cols = (k, d) => { const e = Object.values(ent[k])[0]; return e ? e.vals.split(',').length : d; }, zero = (n) => Array(n).fill(0).join(',');
+  const refRe = /\s+(?:EC|BC|C)\d{5}\b/g, isVar = (t) => /\b(?:L?B?P|EX|LEX)\d{3,5}\b/.test(t.replace(/\b(?:EC|BC|C)\d{5}\b/g, ''));
+  const needs = (l) => l.cOrig != null || (l.kind === 'motion' && /^MOV[JLCS]\b/.test(l.text) && !isVar(l.text));
+  const out = p.lines.map((l) => l.text), posOut = { C: [], BC: [], EC: [] }; let k = 0, curTool = initTool == null ? 0 : initTool; const toolLines = [];
+  p.lines.forEach((l, i) => {
+    if (!needs(l)) return;
+    const multi = l.cOrig != null && ((l.text.match(/(?<![A-Z])C\d{5}\b/g) || []).length > 1 || /\+\s*[A-Z]*MOV/.test(l.text));   // 1行に複数グループの移動（MOVJ C0 +MOVJ C1）
+    if (multi) {
+      out[i] = l.text.replace(/(?<![A-Z])(EC|BC|C)(\d{5})\b/g, (m, key, d) => {
+        const oo = +d, e = ent[key][oo], nk = posOut[key].length;
+        posOut[key].push({ idx: nk, vals: e ? e.vals : zero(key === 'C' ? cols('C', 6) : cols(key, 1)), tool: e ? e.tool : curTool });
+        return key + pad(nk, 5);
+      });
+      k = posOut.C.length;
+      return;
+    }
+    const o = l.cOrig, bk = ord[0], tl = o != null && ent[bk][o] ? ent[bk][o].tool : curTool;
+    const op = l.text.match(/^\S+/)[0], rest = l.text.slice(op.length).replace(refRe, '');
+    if (l.kind === 'motion') out[i] = op + ord.map((x) => ' ' + x + pad(k, 5)).join('') + rest;
+    else out[i] = l.text.replace(/\b(?:EC|BC|C)(\d{5})\b/, (m) => m.replace(/\d+/, pad(k, 5)));
+    ['C', 'BC', 'EC'].forEach((key) => {
+      if (!ord.includes(key)) return;
+      const e = o != null ? ent[key][o] : null; posOut[key].push({ idx: k, vals: e ? e.vals : zero(key === 'C' ? cols('C', 6) : cols(key, 1)), tool: e ? e.tool : tl });
+    });
+    k++;
+  });
+  const pulse = []; let cur = initTool;
+  ['C', 'BC', 'EC'].forEach((key) => posOut[key].forEach((e) => { if (e.tool != null && e.tool !== cur) { pulse.push('///TOOL ' + e.tool); cur = e.tool; } pulse.push(key + pad(e.idx, 5) + '=' + e.vals); }));   // ツール番号は、C・BC・ECの並び全体で切り替わる
+  const n = k, dsn = new Date(), ds = dsn.getFullYear() + '/' + pad(dsn.getMonth() + 1, 2) + '/' + pad(dsn.getDate(), 2) + ' ' + pad(dsn.getHours(), 2) + ':' + pad(dsn.getMinutes(), 2);
+  const fix = (l) => { if (/^\/\/\/NPOS\b/.test(l)) { const v = l.slice(8).split(',').map(Number); return '///NPOS ' + [posOut.C.length, posOut.BC.length, posOut.EC.length, v[3] || 0, v[4] || 0, v[5] || 0].join(','); } if (/^\/\/\/DATE\b/.test(l)) return '///DATE ' + ds; return l; };
+  let head = pre.map(fix);
+  const foreign = H.some((l) => /^\/\/\/(?:POSTYPE (?!PULSE)|RCONF)/.test(l) || /^(?:LP|BP|EX|P)\d+=/.test(l)) || (iP < 0 && H.some((l) => /^[BE]?C\d{5}=/.test(l)));   // パルス形式以外（BASE座標・RCONF・P変数つきなど）の位置データ
+  if (foreign) {
+    const ident = p.lines.filter(needs).every((l, idx) => l.cOrig === idx);
+    if (!ident) throw new Error('この位置データの形式（BASE座標など）は、命令の追加・削除・並べ替えに未対応です');
+    return { text: H.map(fix).join('\n') + '\n' + out.join('\n') + '\n', added: 0 };
+  }
+  if (iP < 0 && n > 0) { const iN = head.findIndex((l) => /^\/\/\/NPOS\b/.test(l)); head.splice(iN + 1, 0, '///TOOL 0', '///POSTYPE PULSE', '///PULSE'); head = head.concat(pulse); head = head.concat(post.map(fix)); }
+  else head = head.concat(pulse, post.map(fix));
+  return { text: head.join('\n') + '\n' + out.join('\n') + '\n', added: n };
+}
+
+function serializeNachi(p, progs){
+  const text = p.lines.map((l) => l.text).join('\n') + '\n';
+  const pf = (progs || []).find((q) => q.isPose && q.poseBase === baseOf(p.fname)); let extra = null;
+  const used = new Set(); p.lines.forEach((l) => (l.posRefs || []).forEach((k) => used.add(+k.replace(/\D/g, ''))));
+  if (pf) {
+    const miss = [...used].filter((n) => !(n in pf.poseData)).sort((a, b) => a - b);
+    if (miss.length) extra = { fname: pf.fname, text: pf.lines.map((l) => l.text).join('\n') + '\n' + miss.map((n) => n + '  (0,0,0,0,0,0), CONF=0000').join('\n') + '\n', added: miss.length };
+  }
+  return { text, extra, added: extra ? extra.added : 0 };
+}
+
+// 編集したプログラムを、ファイルの形に戻す。{ fname, text, extra?, added }
+function serializeProgram(p, progs){
+  const tpl = captureTemplate(p, p.srcText, p.fname);
+  if (p.struct === 'fanuc-ls') { if (!tpl) throw new Error('元のファイルの形（/MN・/POS）が見つかりません'); return Object.assign({ fname: p.fname }, serializeFanuc(p, tpl)); }
+  if (p.struct === 'yaskawa-jbi') { if (!tpl) throw new Error('元のファイルの形（//INST）が見つかりません'); return Object.assign({ fname: p.fname }, serializeYaskawa(p, tpl)); }
+  return Object.assign({ fname: p.fname }, serializeNachi(p, progs));
+}
+
+
+// ============ 命令一覧（追加するときの選択肢） ============
+// グループ：{ g, items:[{ id, label, desc?, f:[欄], build(v) → 行の文字列の配列 }] }
+// 欄：{ k, label, t:'num'|'sel'|'txt'|'lab', d:初期値, o:[[値,表示]], when?:(v)=>表示するか, ph?:例 }
+// 移動命令は位置データなしで追加できる。位置の番号だけを仮に決めておき、書き出すときに「未教示の位置」を作る。
+const plNum = (v, d) => (v === '' || v == null || isNaN(+v) ? d : +v);
+const plF = (v, n, d) => plNum(v, d).toFixed(n);
+const plPL = (v) => (v === '' || v == null || isNaN(+v) ? '' : ' PL=' + Math.max(0, Math.round(+v)));
+const PL_ONOFF = [['ON', 'ON'], ['OFF', 'OFF']];
+const PL_UNDEF = 99999;   // 安川の、まだ番号のない位置（書き出すときに連番へ振り直す）
+
+function fanucIsJp(p){
+  const s = p.srcText || '';
+  if (/ｲﾁ\[\d+\]\{/.test(s)) return true;
+  if (/\bP\[\d+\]\{/.test(s)) return false;
+  const t = p.lines.map((l) => l.text).join('\n');
+  if (/ｲﾁ\[|ｶｸｼﾞｸ|ﾁｮｸｾﾝ|ﾗﾍﾞﾙ\[|ﾀｲｷ|ｼﾞｬﾝﾌﾟ|ﾖﾋﾞﾀﾞｼ/.test(t)) return true;
+  if (/\b(?:LBL|JMP|WAIT|CALL)\b|^\s*[JLCA]\s+P\[/m.test(t)) return false;
+  return true;
+}
+
+const PAL = {};
+PAL.fanuc = (x) => {
+  const jp = x.jp, ln = (t) => '  ' + t + ' ;', P = (n) => (jp ? 'ｲﾁ[' : 'P[') + n + ']';
+  // レジスタの書き方は、そのファイルに合わせる（日本語表示でも R[ ] のファイルがある）
+  const txt = x.p.lines.map((l) => l.text).join('\n'), jpReg = /ﾚｼﾞ\[/.test(txt) ? true : /\bR\[/.test(txt) ? false : jp;
+  const R = (n) => (jpReg ? 'ﾚｼﾞ[' : 'R[') + n + ']', PRg = (n) => (jp ? 'ｲﾁﾚｼﾞ[' : 'PR[') + n + ']', rn = (v, k, d) => Math.round(plNum(v[k], d));
+  const term = (v) => (v.term === 'cnt' ? (jp ? 'ﾅﾒﾗｶ' : 'CNT') + Math.max(0, Math.min(100, Math.round(plNum(v.cnt, 100)))) : (jp ? 'ｲﾁｷﾞﾒ' : 'FINE'));
+  const termF = [{ k: 'term', label: '位置決め', t: 'sel', d: 'fine', o: [['fine', jp ? 'ｲﾁｷﾞﾒ（ぴったり止まる）' : 'FINE（ぴったり止まる）'], ['cnt', jp ? 'ﾅﾒﾗｶ（止まらず通過）' : 'CNT（止まらず通過）']] }, { k: 'cnt', label: 'ナメラカ度（0〜100）', t: 'num', d: 100, when: (v) => v.term === 'cnt' }];
+  const spdF = [{ k: 'speed', label: '速度', t: 'num', d: 500 }, { k: 'unit', label: '単位', t: 'sel', d: 'mm/sec', o: [['mm/sec', 'mm/sec'], ['cm/min', 'cm/min'], ['deg/sec', 'deg/sec']] }];
+  const sp = (v) => plNum(v.speed, 500) + v.unit;
+  const sig = (kind) => [{ k: 'kind', label: '種類', t: 'sel', d: kind[0], o: kind.map((q) => [q, q]) }, { k: 'n', label: '番号', t: 'num', d: 1 }];
+  const onoff = (v) => (jp ? (v.st === 'OFF' ? 'ｵﾌ' : 'ｵﾝ') : v.st);
+  const lbl = (v) => (jp ? 'ﾗﾍﾞﾙ[' : 'LBL[') + rn(v, 'lab', 1) + ']', JMP = jp ? 'ｼﾞｬﾝﾌﾟ ' : 'JMP ', CALLW = jp ? 'ﾖﾋﾞﾀﾞｼ ' : 'CALL ', WAITW = jp ? 'ﾀｲｷ ' : 'WAIT ', IFW = jp ? 'ﾓｼ ' : 'IF ';
+  const stF = { k: 'st', label: '状態', t: 'sel', d: 'ON', o: PL_ONOFF }, labF = { k: 'lab', label: 'ラベル番号', t: 'lab', d: 1 }, condF = (d) => ({ k: 'cond', label: '条件', t: 'txt', d });
+  const sigTxt = (v) => v.kind + '[' + rn(v, 'n', 1) + ']=' + onoff(v);
+  const G = (n, g, page, items) => ({ n, g, page, items: items || [] });
+  return [
+    { g: '移動', items: [
+      { id: 'mj', label: '関節移動', desc: '位置データなしで追加できます（未教示の位置の枠を作ります）', f: [{ k: 'speed', label: '速度（%）', t: 'num', d: 100 }].concat(termF), build: (v) => [(jp ? 'ｶｸｼﾞｸ ' : 'J ') + P(x.pos()) + ' ' + plNum(v.speed, 100) + '% ' + term(v) + '    ;'] },
+      { id: 'ml', label: '直線移動', desc: '位置データなしで追加できます', f: spdF.concat(termF), build: (v) => [(jp ? 'ﾁｮｸｾﾝ ' : 'L ') + P(x.pos()) + ' ' + sp(v) + ' ' + term(v) + '    ;'] },
+      { id: 'mc', label: '円弧移動', desc: '経由点と終点の、2つの位置が要ります（どちらも未教示で作ります）', f: spdF.concat(termF), build: (v) => { const a = x.pos(), b = x.pos(); return [(jp ? 'ｴﾝｺ ' : 'C ') + P(a) + '    \n    :  ' + P(b) + ' ' + sp(v) + ' ' + term(v) + '    ;']; } }
+    ] },
+    G(1, 'レジスタ', 1, [
+      { id: 'reg', label: 'レジスタ代入', desc: '右辺は書いたまま入れます（例 0、' + R(2) + '+1）', f: [{ k: 'n', label: 'レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値・式', t: 'txt', d: '0' }], build: (v) => [ln(R(rn(v, 'n', 1)) + '=' + (v.val || '0'))] },
+      { id: 'pr', label: '位置レジスタ代入', desc: '右辺は書いたまま入れます', f: [{ k: 'n', label: '位置レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値・式', t: 'txt', d: PRg(2) }], build: (v) => [ln(PRg(rn(v, 'n', 1)) + '=' + (v.val || ''))] }
+    ]),
+    G(2, 'I/O', 1, [
+      { id: 'dout', label: 'DO / RO（出力）', f: sig(['DO', 'RO']).concat([stF]), build: (v) => [ln(sigTxt(v))] },
+      { id: 'dpulse', label: 'パルス出力', desc: '日本語表示は DO[n]=ﾊﾟﾙｽ,1.0sec の形（実データで確認）', f: [{ k: 'n', label: 'DO 番号', t: 'num', d: 1 }, { k: 'sec', label: '幅（秒）', t: 'num', d: 0.5 }], build: (v) => [ln('DO[' + rn(v, 'n', 1) + ']=' + (jp ? 'ﾊﾟﾙｽ' : 'PULSE') + ',' + plF(v.sec, 1, 0.5) + 'sec')] },
+      { id: 'go', label: 'GO（グループ出力）', f: [{ k: 'n', label: 'GO 番号', t: 'num', d: 1 }, { k: 'val', label: '値', t: 'txt', d: '0' }], build: (v) => [ln('GO[' + rn(v, 'n', 1) + ']=' + (v.val || '0'))] },
+      { id: 'ao', label: 'AO（アナログ出力）', f: [{ k: 'n', label: 'AO 番号', t: 'num', d: 1 }, { k: 'val', label: '値', t: 'txt', d: '0' }], build: (v) => [ln('AO[' + rn(v, 'n', 1) + ']=' + (v.val || '0'))] }
+    ]),
+    G(3, 'モシ/センタク', 1, [
+      { id: 'cjmp', label: '条件ジャンプ', desc: '条件は書いたまま入れます（例 ' + R(1) + '=1、DI[3]=ON）', f: [condF(R(1) + '=1'), labF], build: (v) => [ln(IFW + v.cond + ',' + JMP + lbl(v))] },
+      { id: 'ccall', label: '条件つき呼び出し', f: [condF(R(1) + '=1'), { k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln(IFW + v.cond + ',' + CALLW + (v.prog || 'PROG'))] },
+      { id: 'if', label: 'IF THEN ENDIF', desc: '7DC3 系列以降のソフトで使えます。間に入れる命令は、あとから追加します', f: [condF(R(1) + '=1'), { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => [ln('IF (' + v.cond + ') THEN')].concat(v.els === 'yes' ? [ln('ELSE')] : [], [ln('ENDIF')]) },
+      { id: 'sel', label: 'センタク（値でジャンプ）', desc: '1行目です。値を足すときは、続けて追加します（日本語表示は ｾﾝﾀｸ。実データで確認）', f: [{ k: 'n', label: 'レジスタ番号', t: 'num', d: 1 }, { k: 'val', label: '値', t: 'num', d: 1 }, labF], build: (v) => [ln((jp ? 'ｾﾝﾀｸ ' : 'SELECT ') + R(rn(v, 'n', 1)) + '=' + rn(v, 'val', 1) + ',' + JMP + lbl(v))] }
+    ]),
+    G(4, '待機', 1, [
+      { id: 'wt', label: '時間待ち', f: [{ k: 'sec', label: '秒', t: 'num', d: 1 }], build: (v) => [ln(WAITW + plF(v.sec, 2, 1) + '(sec)')] },
+      { id: 'din', label: '入力待ち', f: sig(['DI', 'RI', 'DO', 'RO']).concat([stF]), build: (v) => [ln(WAITW + sigTxt(v))] },
+      { id: 'dinto', label: '入力待ち（時間切れでジャンプ）', desc: '待つ時間の長さは、システム設定（待機命令時間制限）で決まります', f: sig(['DI', 'RI']).concat([stF, labF]), build: (v) => [ln(WAITW + sigTxt(v) + ' ' + (jp ? 'ｼﾞｶﾝｷﾞﾚ' : 'TIMEOUT') + ',' + lbl(v))] },
+      { id: 'wcond', label: '条件待ち', f: [condF(R(1) + '=1')], build: (v) => [ln(WAITW + v.cond)] }
+    ]),
+    G(5, 'ジャンプ/ラベル', 1, [
+      { id: 'lbl', label: 'ラベル', f: [{ k: 'lab', label: 'ラベル番号', t: 'num', d: x.nextLab() }, { k: 'name', label: 'コメント（省略可）', t: 'txt', d: '', ph: '半角16文字まで' }], build: (v) => [ln((jp ? 'ﾗﾍﾞﾙ[' : 'LBL[') + rn(v, 'lab', 1) + (v.name ? ':' + v.name : '') + ']')] },
+      { id: 'jmp', label: 'ジャンプ', f: [labF], build: (v) => [ln(JMP + lbl(v))] }
+    ]),
+    G(6, '呼出し/終了', 1, [
+      { id: 'call', label: 'プログラム呼び出し', f: [{ k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln(CALLW + (v.prog || 'PROG'))] },
+      { id: 'end', label: 'プログラム終了', f: [], build: () => [ln(jp ? 'ｼｭｳﾘｮｳ' : 'END')] }
+    ]),
+    G(7, 'パレタイジング', 1),
+    G(1, 'その他の命令', 2, [
+      { id: 'cmt', label: 'コメント', f: [{ k: 'text', label: '文', t: 'txt', d: '', ph: '半角32文字まで' }], build: (v) => [ln('!' + (v.text || ''))] },
+      { id: 'msg', label: 'メッセージ', desc: '日本語表示は ﾒｯｾｰｼﾞ[ ]（実データで確認）', f: [{ k: 'text', label: '文', t: 'txt', d: '' }], build: (v) => [ln((jp ? 'ﾒｯｾｰｼﾞ[' : 'MESSAGE[') + (v.text || '') + ']')] }
+    ]),
+    G(2, 'スキップ', 2, [
+      { id: 'skipc', label: 'スキップ条件', desc: '日本語表示は ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ（実データで確認）。移動の「ｽｷｯﾌﾟ,ﾗﾍﾞﾙ」付加は、行を編集して付けます', f: [condF('DI[1]=' + (jp ? 'ｵﾝ' : 'ON'))], build: (v) => [ln((jp ? 'ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ ' : 'SKIP CONDITION ') + v.cond)] }
+    ]),
+    G(3, '付加設定', 2),
+    G(4, '位置補正/座標系', 2),
+    G(5, '多軸制御', 2),
+    G(6, 'プログラム制御', 2, [
+      { id: 'pause', label: '一時停止', desc: '日本語表示は ｲﾁｼﾞﾃｲｼ（実データで確認）', f: [], build: () => [ln(jp ? 'ｲﾁｼﾞﾃｲｼ' : 'PAUSE')] }
+    ]),
+    G(7, 'マクロ', 2),
+    G(1, 'FOR/ENDFOR', 3, [
+      { id: 'for', label: 'FOR … ENDFOR', desc: 'FOR・TO・ENDFOR は日本語表示でも英語のままです。間に入れる命令は、あとから追加します', f: [{ k: 'n', label: 'レジスタ番号', t: 'num', d: 1 }, { k: 'a', label: '開始値', t: 'txt', d: '1' }, { k: 'dir', label: '向き', t: 'sel', d: 'TO', o: [['TO', 'TO（増やす）'], ['DOWNTO', 'DOWNTO（減らす）']] }, { k: 'b', label: '終了値', t: 'txt', d: '3' }], build: (v) => [ln('FOR ' + R(rn(v, 'n', 1)) + '=' + (v.a || '1') + ' ' + v.dir + ' ' + (v.b || '1')), ln('ENDFOR')] }
+    ]),
+    G(2, 'ツール補正', 3),
+    G(3, 'ロック位置レジ', 3),
+    G(4, 'モニタ開始/モニタ終わり', 3, [
+      { id: 'mon', label: 'モニタ開始', desc: '日本語表示は ﾓﾆﾀｶｲｼ（実データで確認）', f: [{ k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln((jp ? 'ﾓﾆﾀｶｲｼ ' : 'MONITOR ') + (v.prog || 'PROG'))] },
+      { id: 'monend', label: 'モニタ終わり', desc: '日本語表示は ﾓﾆﾀｵﾜﾘ（実データで確認）', f: [{ k: 'prog', label: 'プログラム名', t: 'txt', d: '' }], build: (v) => [ln((jp ? 'ﾓﾆﾀｵﾜﾘ ' : 'MONITOR END ') + (v.prog || 'PROG'))] }
+    ]),
+    G(5, '文字列', 3),
+    G(6, '診断', 3)
+  ];
+};
+
+PAL.yaskawa = (x) => {
+  const spdPL = [{ k: 'pl', label: 'PL（空欄＝ぴったり止まる）', t: 'num', d: '' }];
+  const mv = (op, key, lab, d, fmt) => ({ id: op.toLowerCase(), label: op + (op === 'MOVJ' ? '（関節）' : op === 'MOVL' ? '（直線）' : '（円弧）'), desc: op === 'MOVC' ? '円弧は、MOVC を続けて3つ以上並べて使います。位置データなしで追加できます' : '位置データなしで追加できます（0 の位置を作ります）',
+    f: [{ k: 'v', label: lab, t: 'num', d }].concat(spdPL), build: (v) => [op + ' C' + pad(PL_UNDEF, 5) + ' ' + key + '=' + plF(v.v, fmt, d) + plPL(v.pl)] });
+  const io = (kind) => [{ k: 'n', label: kind + ' 番号', t: 'num', d: 1 }];
+  const groups = [
+    { g: '移動', items: [mv('MOVJ', 'VJ', '速度 VJ（%）', 50, 2), mv('MOVL', 'V', '速度 V（mm/s）', 250, 1), mv('MOVC', 'V', '速度 V（mm/s）', 250, 1)] },
+    { g: '入出力・待ち', items: [
+      { id: 'dout', label: 'DOUT', f: io('OT#').concat([{ k: 'st', label: '状態', t: 'sel', d: 'ON', o: PL_ONOFF }]), build: (v) => ['DOUT OT#(' + Math.round(plNum(v.n, 1)) + ') ' + v.st] },
+      { id: 'pulse', label: 'PULSE', f: io('OT#').concat([{ k: 't', label: '時間（秒）', t: 'num', d: 0.3 }]), build: (v) => ['PULSE OT#(' + Math.round(plNum(v.n, 1)) + ') T=' + plF(v.t, 2, 0.3)] },
+      { id: 'wait', label: 'WAIT（入力待ち）', desc: '時間を入れても、時間が過ぎると分岐せずに次へ進みます', f: io('IN#').concat([{ k: 'st', label: '状態', t: 'sel', d: 'ON', o: PL_ONOFF }, { k: 't', label: '制限時間（秒・空欄＝待ち続ける）', t: 'num', d: '' }]), build: (v) => ['WAIT IN#(' + Math.round(plNum(v.n, 1)) + ')=' + v.st + (v.t === '' || v.t == null || isNaN(+v.t) ? '' : ' T=' + plF(v.t, 2, 0))] },
+      { id: 'timer', label: 'TIMER（時間待ち）', f: [{ k: 't', label: '秒', t: 'num', d: 1 }], build: (v) => ['TIMER T=' + plF(v.t, 2, 1)] }
+    ] },
+    { g: 'ラベル・ジャンプ・呼び出し', items: [
+      { id: 'label', label: 'ラベル *NAME', f: [{ k: 'name', label: '名前（半角8文字まで）', t: 'txt', d: '' }], build: (v) => ['*' + (v.name || 'LABEL1')] },
+      { id: 'jump', label: 'JUMP *NAME', f: [{ k: 'name', label: '飛び先のラベル', t: 'lab', d: '' }], build: (v) => ['JUMP *' + (v.name || 'LABEL1')] },
+      { id: 'cjump', label: 'JUMP *NAME IF …', desc: '条件は書いたまま入れます（例 IN#(3)=ON）', f: [{ k: 'name', label: '飛び先のラベル', t: 'lab', d: '' }, { k: 'cond', label: '条件', t: 'txt', d: 'IN#(1)=ON' }], build: (v) => ['JUMP *' + (v.name || 'LABEL1') + ' IF ' + v.cond] },
+      { id: 'call', label: 'CALL JOB:', f: [{ k: 'prog', label: 'ジョブ名', t: 'txt', d: '' }], build: (v) => ['CALL JOB:' + (v.prog || 'JOB')] }
+    ] },
+    { g: '制御・その他', items: [
+      { id: 'ifthen', label: 'IFTHEN … ENDIF', desc: '従来の書き方（IN#(1)=ON など）。間に入れる命令は、あとから追加します', f: [{ k: 'cond', label: '条件', t: 'txt', d: 'IN#(1)=ON' }, { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => ['IFTHEN ' + v.cond].concat(v.els === 'yes' ? ['ELSE'] : [], ['ENDIF']) },
+      { id: 'ifexp', label: 'IFTHENEXP … ENDIF', desc: '式で書く形（新しい機種向け）', f: [{ k: 'cond', label: '条件式', t: 'txt', d: 'I000>0' }, { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => ['IFTHENEXP ' + v.cond].concat(v.els === 'yes' ? ['ELSE'] : [], ['ENDIF']) },
+      { id: 'whileexp', label: 'WHILEEXP … ENDWHILE', f: [{ k: 'cond', label: '条件式', t: 'txt', d: 'I000<5' }], build: (v) => ['WHILEEXP ' + v.cond, 'ENDWHILE'] },
+      { id: 'calc', label: '変数の計算（SET / ADD …）', f: [{ k: 'op', label: '命令', t: 'sel', d: 'SET', o: [['SET', 'SET（代入）'], ['ADD', 'ADD（足す）'], ['SUB', 'SUB（引く）'], ['MUL', 'MUL（掛ける）'], ['DIV', 'DIV（割る）']] }, { k: 'var', label: '変数', t: 'txt', d: 'B000' }, { k: 'val', label: '値', t: 'txt', d: '0' }], build: (v) => [v.op + ' ' + (v.var || 'B000') + ' ' + (v.val || '0')] },
+      { id: 'cmt', label: "コメント '", f: [{ k: 'text', label: '文（半角32文字まで）', t: 'txt', d: '' }], build: (v) => ["'" + (v.text || '')] },
+      { id: 'end', label: 'END', f: [], build: () => ['END'] }
+    ] }
+  ];
+  const num = (k, label, d) => ({ k, label, t: 'num', d });
+  const extra = [
+    { id: 'nop', label: 'NOP', f: [], build: () => ['NOP'] },
+    { id: 'arcon', label: 'ARCON（アーク開始）', desc: 'アーク溶接の機能がある機種で使います', f: [num('n', '条件番号 ASF#', 1)], build: (v) => ['ARCON ASF#(' + Math.round(plNum(v.n, 1)) + ')'] },
+    { id: 'arcof', label: 'ARCOF（アーク終了）', f: [num('n', '条件番号 AEF#', 1)], build: (v) => ['ARCOF AEF#(' + Math.round(plNum(v.n, 1)) + ')'] },
+    { id: 'wvon', label: 'WVON（ウィービング開始）', f: [num('n', '条件番号 WEV#', 1)], build: (v) => ['WVON WEV#(' + Math.round(plNum(v.n, 1)) + ')'] },
+    { id: 'wvof', label: 'WVOF（ウィービング終了）', f: [], build: () => ['WVOF'] },
+    { id: 'incdec', label: 'INC / DEC（1増減）', f: [{ k: 'op', label: '命令', t: 'sel', d: 'INC', o: [['INC', 'INC（+1）'], ['DEC', 'DEC（-1）']] }, { k: 'var', label: '変数', t: 'txt', d: 'B000' }], build: (v) => [v.op + ' ' + (v.var || 'B000')] },
+    { id: 'sfton', label: 'SFTON（シフト開始）', f: [num('n', 'P変数の番号', 0)], build: (v) => ['SFTON P' + pad(Math.round(plNum(v.n, 0)), 3)] },
+    { id: 'sftof', label: 'SFTOF（シフト終了）', f: [], build: () => ['SFTOF'] }
+  ];
+  const all = groups.flatMap((g) => g.items).concat(extra), by = (id) => all.find((q) => q.id === id);
+  // 実機の操作盤のカテゴリボタンの並び：入出力・制御・作業・移動・演算・シフト・その他
+  const cats = [['入出力', ['dout', 'pulse', 'wait']], ['制御', ['label', 'jump', 'cjump', 'call', 'timer', 'ifthen', 'ifexp', 'whileexp', 'nop', 'end']], ['作業', ['arcon', 'arcof', 'wvon', 'wvof']],
+    ['移動', ['movj', 'movl', 'movc']], ['演算', ['calc', 'incdec']], ['シフト', ['sfton', 'sftof']], ['その他', ['cmt']]];
+  return cats.map(([g, ids]) => ({ g, items: ids.map(by).filter(Boolean) }));
+};
+
+PAL.nachi = (x) => {
+  const stop = [{ k: 'term', label: '位置決め', t: 'sel', d: 'fine', o: [['fine', 'ぴったり止まる（1P）'], ['blend', '止まらず通過（1）']] }];
+  const mv = (id, label, m, spLabel, key, d) => ({ id, label, desc: '位置データなしで追加できます（ポーズファイルがあれば、0 の位置を足します）', f: [{ k: 'v', label: spLabel, t: 'num', d }].concat(stop),
+    build: (v) => ['MOVEX A=' + (v.term === 'blend' ? '1' : '1P') + ',AC=0,SM=0,M1X,' + m + ',P' + x.pos() + ',' + key + '=' + plF(v.v, 1, d) + ',H=1,MS'] });
+  return [
+    { g: '移動', items: [mv('mj', '関節移動 MOVEX …,P', 'P', '速度 R（%）', 'R', 10), mv('ml', '直線移動 MOVEX …,L', 'L', '速度 S（mm/s）', 'S', 100)] },
+    { g: '入出力・待ち', items: [
+      { id: 'set', label: 'SET / RESET（出力）', f: [{ k: 'op', label: '命令', t: 'sel', d: 'SET', o: [['SET', 'SET（ON）'], ['RESET', 'RESET（OFF）']] }, { k: 'n', label: '出力番号 O', t: 'num', d: 1 }], build: (v) => [v.op + ' O' + Math.round(plNum(v.n, 1))] },
+      { id: 'wait', label: 'WAITI / WAITJ（入力待ち）', f: [{ k: 'op', label: '命令', t: 'sel', d: 'WAITI', o: [['WAITI', 'WAITI（ONを待つ）'], ['WAITJ', 'WAITJ（OFFを待つ）']] }, { k: 'n', label: '入力番号 I', t: 'num', d: 1 }], build: (v) => [v.op + ' I' + Math.round(plNum(v.n, 1))] },
+      { id: 'delay', label: 'DELAY（時間待ち）', f: [{ k: 'sec', label: '秒', t: 'num', d: 1 }], build: (v) => ['DELAY ' + plNum(v.sec, 1)] }
+    ] },
+    { g: 'ラベル・ジャンプ・呼び出し', items: [
+      { id: 'label', label: 'ラベル *NAME', f: [{ k: 'name', label: '名前', t: 'txt', d: '' }], build: (v) => ['*' + (v.name || 'LABEL1')] },
+      { id: 'goto', label: 'GOTO *NAME', f: [{ k: 'name', label: '飛び先のラベル', t: 'lab', d: '' }], build: (v) => ['GOTO *' + (v.name || 'LABEL1')] },
+      { id: 'callp', label: 'CALLP（番号で呼ぶ）', f: [{ k: 'n', label: 'プログラム番号', t: 'num', d: 1 }], build: (v) => ['CALLP ' + Math.round(plNum(v.n, 1))] }
+    ] },
+    { g: '制御・その他', items: [
+      { id: 'if', label: 'IF … ENDIF', desc: '条件は書いたまま入れます。間に入れる命令は、あとから追加します', f: [{ k: 'cond', label: '条件式', t: 'txt', d: 'R1=1' }, { k: 'els', label: 'ELSE も作る', t: 'sel', d: 'no', o: [['no', 'しない'], ['yes', 'する']] }], build: (v) => ['IF ' + v.cond].concat(v.els === 'yes' ? ['ELSE'] : [], ['ENDIF']) },
+      { id: 'while', label: 'WHILE … ENDW', f: [{ k: 'cond', label: '条件式', t: 'txt', d: 'R1<5' }], build: (v) => ['WHILE ' + v.cond, 'ENDW'] },
+      { id: 'rem', label: 'REM（コメント）', f: [{ k: 'text', label: '文', t: 'txt', d: '' }], build: (v) => ['REM "' + String(v.text || '').replace(/"/g, "'") + '"'] },
+      { id: 'end', label: 'END', f: [], build: () => ['END'] }
+    ] }
+  ];
+};
+
+// 画面用：このプログラムに追加できる命令の一覧。x に、新しい位置・ラベルの番号の元になる情報を渡す
+function palFor(p, progs){
+  const make = PAL[p.prof.id]; if (!make) return null;
+  let c = nextPos(p, progs) - 1;
+  const nums = Object.keys(p.labels || {}).map((k) => +k).filter((n) => !isNaN(n));
+  const x = { p, jp: p.prof.id === 'fanuc' ? fanucIsJp(p) : true, pos: () => ++c, labels: Object.keys(p.labels || {}), nextLab: () => (nums.length ? Math.max.apply(null, nums) : 0) + 1 };
+  const groups = make(x);
+  (PAL_CUSTOM[p.prof.id] || []).forEach((c) => {   // 自分で登録した命令
+    const t = palParseTpl(c.tpl), gn = (c.g || '').trim() || '登録した命令';
+    let g = groups.find((q) => q.g === gn); if (!g) { g = { g: gn, items: [] }; groups.push(g); }
+    g.items.push({ id: c.id, label: c.label, desc: c.desc, f: t.f, build: (v) => t.build(v, x), custom: true });
+  });
+  return { x, groups };
+}
+// 登録した命令（メーカーごと）。書式の {欄名}／{欄名=初期値}／{欄名:A|B|C}／{#pos}（新しい位置番号）／{#lab}（新しいラベル番号）
+let PAL_CUSTOM = {};
+function palParseTpl(tpl){
+  const f = [], seen = {}, tok = /\{([^{}]+)\}/g;
+  String(tpl).replace(tok, (m, s) => {
+    if (s[0] === '#') return m;
+    const mm = s.match(/^([^=:]+?)\s*(?:([=:])([\s\S]*))?$/), k = mm[1].trim(); if (!k || seen[k]) return m; seen[k] = 1;
+    const fl = { k, label: k, t: 'txt', d: '' };
+    if (mm[2] === ':') { const o = mm[3].split('|').map((x) => x.trim()); fl.t = 'sel'; fl.o = o.map((x) => [x, x]); fl.d = o[0]; }
+    else if (mm[2] === '=') { fl.d = mm[3].trim(); if (fl.d !== '' && !isNaN(+fl.d)) fl.t = 'num'; }
+    f.push(fl); return m;
+  });
+  const build = (v, x) => String(tpl).split(/\r?\n/).map((line) => line.replace(tok, (m, s) => {
+    if (s === '#pos') return x.pos(); if (s === '#lab') return x.nextLab();
+    const k = s.split(/[=:]/)[0].trim(); return v[k] == null ? '' : v[k];
+  }).replace(/\s+$/, '')).filter((l) => l.trim() !== '');
+  return { f, build };
+}
+function palDefaults(item){ const v = {}; item.f.forEach((f) => { v[f.k] = f.d == null ? '' : f.d; }); return v; }
+// 入力した値から、挿入する行を作る
+function palBuild(p, progs, itemId, vals){
+  const pf = palFor(p, progs); if (!pf) return [];
+  for (const g of pf.groups) { const it = g.items.find((q) => q.id === itemId); if (it) return it.build(Object.assign(palDefaults(it), vals || {})); }
+  return [];
+}
+
+// 変更していない状態で書き戻して、元のファイルと同じになるか（ならなければ、書き戻しの確かさが足りない）
+function roundTripOk(p, progs){
+  try {
+    const n = (t) => String(t).replace(/\r\n/g, '\n').replace(/^\/\/\/DATE.*$/m, '').replace(/[ \t]+$/gm, '').replace(/\n+$/, '');
+    return n(serializeProgram(p, progs || [p]).text) === n(p.srcText || '');
+  } catch (e) { return false; }
+}
+
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -1173,7 +1598,7 @@ function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add
 function renderTabs(){
   $('#tabs').innerHTML = state.progs.map((p, i) =>
     '<div class="tab' + (i === state.cur ? ' on' : '') + '" data-i="' + i + '"><span class="mk">' + esc(p.prof.badge || p.prof.name) + '</span>' +
-    esc(p.name || p.fname) + '<span class="x" data-x="' + i + '">×</span></div>').join('');
+    esc(p.name || p.fname) + (isDirty(p) ? '<span class="dot" title="編集あり">●</span>' : '') + '<span class="x" data-x="' + i + '">×</span></div>').join('');
 }
 
 function renderOpts(){
@@ -1193,11 +1618,11 @@ function renderScreen(){
   const fx = curFx();
   scr.className = [p.prof.skin || 'plain'].concat(fx.cls).join(' ');
   const unit = fx.speed ? '　V: ' + (p.prof.options.flatMap((o) => o.choices).find((c) => c.speed === fx.speed) || {}).label : '';
-  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' +
+  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' + editBarHtml(p) +
     '<div id="rows" tabindex="0">' + p.lines.map((ln, i) => rowHtml(p, ln, i, i === state.sel, fx)).join('') + '</div>' +
-    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + esc(unit) + '</div>';
+    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + esc(unit) + '</div>';
   setSel(state.sel, true);
-  $('#rows').focus({ preventScroll: true });
+  if (state.lineEdit) { const el = $('#edl-in'); if (el) { el.focus(); el.select(); } } else $('#rows').focus({ preventScroll: true });
 }
 
 function setSel(i, scroll){
@@ -1224,6 +1649,7 @@ function posCard(p, ln){
     return refs.map((k) => {
       const q = p.pos[k], pre = k.match(/^[A-Z]+/)[0], num = k.slice(pre.length);
       const label = pre === 'C' ? '位置 C' + String(num).padStart(5, '0') : ({ EC: '外部軸', BC: 'ベース軸' }[pre] || pre) + ' ' + num;
+      if (!q && k === 'C' + PL_UNDEF) return '<div class="card"><h2>追加した移動</h2><div class="note warn">位置データはまだありません（未教示）。書き出すときに、0 の位置を作ります。実機で教示してください。</div></div>';
       if (!q) return '<div class="card"><h2>' + label + '</h2><div class="note warn">//POS に見つかりません。</div></div>';
       const ax = q.prefix === 'C' ? ['S', 'L', 'U', 'R', 'B', 'T'] : q.vals.map((_, i) => i + 1);
       return '<div class="card"><h2>' + label + '　ツール ' + q.tool + '</h2><table class="pos">' + q.vals.map((v, i) => '<tr><th>' + ax[i] + '</th><td>' + v + '</td><td>pulse</td></tr>').join('') +
@@ -1252,7 +1678,7 @@ function posCard(p, ln){
 
 function fanucPosCard(p, key){
     const q = p.pos[key];
-    if (!q) return '<div class="card"><h2>' + esc(key.replace(/^P(\d+)$/, 'P[$1]')) + '</h2><div class="note warn">/POS に見つかりません。</div></div>';
+    if (!q) return '<div class="card"><h2>' + esc(key.replace(/^P(\d+)$/, 'P[$1]')) + '</h2><div class="note warn">/POS に見つかりません（追加した移動なら未教示です）。書き出すと、位置データのない枠を作ります。</div></div>';
     return '<div class="card"><h2>P[' + q.idx + ']' + (q.comment ? '　' + esc(q.comment) : '') + '</h2>' + q.groups.map((g) =>
       '<div class="note">GP' + g.gp + (g.uf ? '　UF:' + esc(g.uf) : '') + (g.ut ? '　UT:' + esc(g.ut) : '') + (g.cfg ? '　' + esc(g.cfg) : '') + '</div>' +
       (g.uninit ? '<div class="note warn">未教示（位置データなし）</div>' : '') + '<table class="pos">' + g.vals.map((v) => '<tr><th>' + v[0] + '</th><td>' + esc(v[1]) + '</td><td>' + (v[2] || '') + '</td></tr>').join('') + '</table>').join('') + '</div>';
@@ -1281,10 +1707,10 @@ function renderSide(){
   const e = ln && explain(p, ln);
   if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
     (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
-  el.innerHTML = flowCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+  el.innerHTML = flowCard(p) + editCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
-function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); }
+function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); renderPal(); }
 
 // ---- 操作 ----
 function activate(){
@@ -1325,9 +1751,10 @@ function addProgram(fname, buf){
   }
   const prof = detectProfile(text, fname);
   if (!prof) return toast(/\.tp$/i.test(fname) ? '.TP（バイナリ）は読めません。ASCII保存の .LS を使ってください。' : 'どのメーカーの形式か判定できません：' + fname + '（「メーカー設定」で定義を追加できます）');
-  const p = parseProgram(text, fname, prof);
-  p.enc = enc; p.srcText = text;
   const same = state.progs.findIndex((q) => q.fname === fname);
+  if (same >= 0 && isDirty(state.progs[same]) && !confirm('「' + fname + '」は編集中です。読み込み直すと、編集した内容は失われます。読み込み直しますか？')) return;
+  const p = parseProgram(text, fname, prof);
+  p.enc = enc; p.srcText = text; p.encoding = enc; p.eol = /\r\n/.test(text) ? '\r\n' : '\n';
   if (same >= 0) state.progs[same] = p; else state.progs.push(p);
   state.cur = same >= 0 ? same : state.progs.length - 1;
   state.sel = 0; state.back = [];
@@ -1339,7 +1766,7 @@ const MAKER_NAMES = { fanuc: 'FANUC', yaskawa: '安川', nachi: 'NACHI' };
 function showFlow(flow, makerId, srcName){
   const tpl = state.templates[makerId] || null, r = flowToProgram(flow, makerId, tpl, state.genOpts), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
   const key = (srcName || '') + '|' + (flow.name || '');
-  const make = (fname, text, extra) => { const p = parseProgram(text, fname, prof); p.enc = '（共通の命令列から生成）'; p.flowKey = key; return Object.assign(p, extra || {}); };
+  const make = (fname, text, extra) => { const p = parseProgram(text, fname, prof); p.enc = '（共通の命令列から生成）'; p.srcText = text; p.encoding = tpl ? tpl.enc : 'Shift-JIS'; p.eol = tpl ? tpl.eol : '\r\n'; p.flowKey = key; return Object.assign(p, extra || {}); };
   const hint = flow.source && flow.source.vendorHint;
   if (hint && hint !== makerId && /"kind":"raw"/.test(JSON.stringify(flow.steps))) r.warnings.push('「そのまま出す1行」は、元のメーカー（' + (MAKER_NAMES[hint] || hint) + '）の書き方のままです');
   const main = make(r.fname, r.text, { flow, flowSrc: srcName, flowMaker: makerId, warnings: r.warnings, out: r });
@@ -1365,6 +1792,7 @@ const saveTemplates = () => { try { localStorage.setItem('tpn-templates-v1', JSO
 try { state.templates = JSON.parse(localStorage.getItem('tpn-templates-v1') || '{}'); } catch (e) { state.templates = {}; }
 function downloadBytes(fname, bytes){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
 function exportGenerated(p, which){
+  if (isDirty(p)) return exportEdited(p, which);   // 編集したものは、編集後の形で書き出す
   const tpl = state.templates[p.flowMaker], enc = tpl ? tpl.enc : 'Shift-JIS', eol = tpl ? tpl.eol : '\r\n';
   const item = which === 'pose' ? p.out.extra : { fname: p.out.fname, text: p.out.text }; if (!item) return;
   const r = encodeText(item.text, enc, eol); downloadBytes(item.fname, r.bytes);
@@ -1544,14 +1972,18 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
-  else if (t.dataset && t.dataset.gopt) { const p = curProg(); state.genOpts.fanucIf = t.dataset.gopt; saveGenOpts(); if (p && p.flow) showFlow(p.flow, p.flowMaker, p.flowSrc); }
+  else if (t.dataset && t.dataset.ed) editAction(t.dataset.ed);
+  else if (t.dataset && t.dataset.pal) palOpenItem(t.dataset.pal);
+  else if (t.dataset && t.dataset.ptab != null) { state.pal.tab = +t.dataset.ptab; renderPal(); }
+  else if (t.dataset && t.dataset.goto != null) setSel(+t.dataset.goto, true);
+  else if (t.dataset && t.dataset.gopt) { const p = curProg(); if (p && !guardEdit(p)) return; state.genOpts.fanucIf = t.dataset.gopt; saveGenOpts(); if (p && p.flow) showFlow(p.flow, p.flowMaker, p.flowSrc); }
   else if (t.dataset && t.dataset.exp) { const p = curProg(); if (p && p.flow && p.out) exportGenerated(p, t.dataset.exp); }
   else if (t.dataset && t.dataset.tpl === 'set') {
     const p = curProg(), tpl = p && p.srcText ? captureTemplate(p, p.srcText, p.fname) : null;
     if (!tpl) toast('このファイルは雛形にできません（' + (p ? p.fname : '') + '）'); else { state.templates[tpl.maker] = tpl; saveTemplates(); toast('「' + p.fname + '」を ' + MAKER_NAMES[tpl.maker] + ' の雛形にしました。次にフローを開く（またはメーカー切替）と使われます。'); renderSide(); }
   }
   else if (t.dataset && t.dataset.tpl === 'clear') { delete state.templates[t.dataset.maker]; saveTemplates(); toast('雛形を外しました'); renderSide(); }
-  else if (t.dataset && t.dataset.fm) { const p = curProg(); if (p && p.flow) showFlow(p.flow, t.dataset.fm, p.flowSrc); }
+  else if (t.dataset && t.dataset.fm) { const p = curProg(); if (p && p.flow && guardEdit(p)) showFlow(p.flow, t.dataset.fm, p.flowSrc); }
   else if (t.id === 'pm-open') { pmBack(); $('#pm').showModal(); }
   else if (t.id === 'pm-close') $('#pm').close();
   else if (t.id === 'pm-save') pmSave();
@@ -1563,7 +1995,9 @@ document.addEventListener('click', (e) => {
   else if (t.dataset && t.dataset.pf) pmFormAction(t.dataset.pf, +t.dataset.i, +t.dataset.j);
   else if (t.dataset && t.dataset.pm) pmAction(t.dataset.pm, t.dataset.id);
   else if (t.dataset && t.dataset.x != null) {
-    const i = +t.dataset.x; state.progs.splice(i, 1); state.back = [];
+    const i = +t.dataset.x;
+    if (isDirty(state.progs[i]) && !confirm('「' + state.progs[i].fname + '」は編集中です。閉じると、編集した内容は失われます（書き出していない場合）。閉じますか？')) return;
+    state.progs.splice(i, 1); state.back = [];
     state.cur = Math.min(state.cur, state.progs.length - 1); if (i < state.cur) state.cur--; state.sel = 0; render(); e.stopPropagation();
   } else if (t.closest('.tab')) { state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
   else if (t.closest('.seg[data-opt] button')) { state.opts[t.closest('.seg').dataset.opt] = t.dataset.v; saveOpts(); renderOpts(); renderScreen(); }
@@ -1590,12 +2024,214 @@ window.addEventListener('drop', (e) => { e.preventDefault(); document.body.class
 
 window.addEventListener('keydown', (e) => {
   if (!curProg() || (e.target.closest && e.target.closest('select,input,textarea,dialog'))) return;
+  if (EDITABLE(curProg())) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (e.key === 'Insert') { e.preventDefault(); return editAction('add'); }
+    if (e.key === 'Delete') { e.preventDefault(); return editAction('del', { single: e.shiftKey }); }
+    if (e.key === 'F2') { e.preventDefault(); return editAction('txt'); }
+    if (mod && !e.altKey && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); return editAction(e.shiftKey ? 'redo' : 'undo'); }
+    if (mod && !e.altKey && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); return editAction('redo'); }
+    if (mod && !e.altKey && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); return editAction('dup'); }
+    if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); return editAction('up'); }
+    if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); return editAction('down'); }
+  }
   const rows = $('#rows'); const page = rows ? Math.max(1, Math.floor(rows.clientHeight / (rows.children[0] ? rows.children[0].offsetHeight : 22)) - 1) : 10;
   const n = curProg().lines.length;
   const k = { ArrowDown: () => setSel(state.sel + 1, true), ArrowUp: () => setSel(state.sel - 1, true), PageDown: () => setSel(state.sel + page, true), PageUp: () => setSel(state.sel - page, true),
     Home: () => setSel(0, true), End: () => setSel(n - 1, true), Enter: activate, Escape: goBack, Backspace: goBack }[e.key];
   if (k) { e.preventDefault(); k(); }
 });
+
+// ============ 編集の画面（追加・削除・複製・移動・命令一覧・書き出し） ============
+function isDirty(p){ return !!(p && p.edit && p.edit.dirty); }
+function EDITABLE(p){ return !!p && !p.isPose && (p.struct === 'fanuc-ls' || p.struct === 'yaskawa-jbi' || p.struct === 'plain'); }
+const escA = (s) => esc(String(s)).replace(/"/g, '&quot;');
+const guardEdit = (p) => !isDirty(p) || confirm('このプログラムは編集中です。メーカーや書き方を切り替えると、編集した内容は失われます。切り替えますか？');
+state.pal = { open: false, item: null, vals: {} };
+state.lineEdit = false;
+
+const lineEditText = (l) => l.text.replace(new RegExp(' C' + PL_UNDEF + '\\b'), '');   // 追加した移動の仮の位置番号は、見せない
+function editBarHtml(p){
+  if (!EDITABLE(p)) return '';
+  const e = p.edit || { undo: [], redo: [] };
+  const b = (a, t, tip, dis) => '<button class="tb-b" data-ed="' + a + '" title="' + escA(tip) + '"' + (dis ? ' disabled' : '') + '>' + t + '</button>';
+  let h = '<div class="tb">' + b('add', '＋ 命令を追加', '命令の一覧を開きます（Insert）') + b('del', '削除', '選択行を削除（Delete）。IF・WHILE などの先頭なら、ブロックごと。Shift+Delete でその1行だけ') +
+    b('dup', '複製', '選択行（ブロック）を、すぐ下に複製（Ctrl+D）') + b('up', '▲', '1つ上へ（Alt+↑）') + b('down', '▼', '1つ下へ（Alt+↓）') + b('txt', '行を編集', '選択行を文字で直します（F2）') +
+    b('undo', '元に戻す', 'Ctrl+Z', !e.undo.length) + b('redo', 'やり直し', 'Ctrl+Y', !e.redo.length) + '<span class="sp"></span>' +
+    (e.dirty ? '<span class="dirty">編集あり</span>' : '') + b('save', '書き出し', '編集したプログラムを、ファイルに保存します') + '</div>';
+  if (state.lineEdit && p.lines[state.sel]) h += '<div class="edl"><span>' + (state.sel + 1) + ' 行目：</span><input id="edl-in" value="' + escA(lineEditText(p.lines[state.sel])) + '" spellcheck="false"><button class="tb-b" data-ed="txt-ok">反映</button><button class="tb-b" data-ed="txt-cancel">やめる</button></div>';
+  return h;
+}
+
+function afterEdit(){ renderTabs(); renderScreen(); renderSide(); renderPal(); }
+// 最初の編集の前に、「変えずに書き戻したら元と同じか」を確かめておく
+function edGuard(p){ if (p.rtOk === undefined && !isDirty(p)) p.rtOk = roundTripOk(p, state.progs); }
+
+function editAction(act, opt){
+  const p = curProg(); if (!EDITABLE(p)) return;
+  if (act === 'add') return togglePal();
+  if (act === 'palclose') return togglePal(false);
+  if (act === 'palback') { state.pal.item = null; return renderPal(); }
+  if (act === 'palins') return palInsert();
+  if (act.startsWith('reg')) return palReg(act, p);
+  if (act === 'palprev') { const l = (state.pal.last || {})[p.prof.id]; if (!l) return; palOpenItem(l.id); state.pal.vals = Object.assign(state.pal.vals, l.vals); return renderPal(); }
+  if (act === 'dupone') return editAction('dup', { single: true });
+  if (act === 'save') return exportEdited(p);
+  if (act === 'txt') { if (!p.lines.length) return; state.lineEdit = true; return renderScreen(); }
+  if (act === 'txt-ok' || act === 'txt-cancel') return finishLineEdit(p, act === 'txt-ok');
+  const i = state.sel, n = (opt && opt.single) ? 1 : blockRange(p, i);
+  edGuard(p);
+  if (act === 'undo') { if (!editUndo(p)) return; }
+  else if (act === 'redo') { if (!editRedo(p)) return; }
+  else if (act === 'del') { if (!p.lines.length) return; editDelete(p, i, n); state.sel = Math.max(0, Math.min(i, p.lines.length - 1)); if (n > 1) toast(n + ' 行（ブロック）を削除しました。Ctrl+Z で戻せます。'); }
+  else if (act === 'dup') { if (!p.lines.length) return; editDup(p, i, n); state.sel = i + n; }
+  else if (act === 'up') { if (!editMove(p, i, n, -1)) return; state.sel = i - 1; }
+  else if (act === 'down') { if (!editMove(p, i, n, 1)) return; state.sel = i + 1; }
+  else return;
+  state.sel = Math.max(0, Math.min(state.sel, p.lines.length - 1));
+  afterEdit();
+}
+function finishLineEdit(p, ok){
+  const el = $('#edl-in');
+  if (ok && el && p.lines[state.sel] && el.value !== lineEditText(p.lines[state.sel])) { edGuard(p); editSetText(p, state.sel, el.value); }
+  state.lineEdit = false; afterEdit();
+}
+
+// ---- 命令一覧（フローティングウィンドウ） ----
+function togglePal(open){ state.pal.open = open == null ? !state.pal.open : open; if (!state.pal.open) { state.pal.item = null; state.pal.reg = null; } renderPal(); }
+function palOpenItem(id){
+  const p = curProg(), pf = p && palFor(p, state.progs); if (!pf) return;
+  if (id === '__txt') state.pal.vals = { text: '' };
+  else { const it = pf.groups.flatMap((g) => g.items).find((q) => q.id === id); if (!it) return; state.pal.vals = palDefaults(it); }
+  state.pal.item = id; renderPal();
+  const first = $('#pal-body [data-pk]'); if (first) first.focus();
+}
+function palFieldHtml(f, v, x){
+  const val = v[f.k], lab = f.label;
+  if (f.t === 'sel') return '<label class="pf"><span>' + esc(lab) + '</span><select data-pk="' + f.k + '">' + f.o.map((o) => '<option value="' + escA(o[0]) + '"' + (String(o[0]) === String(val) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></label>';
+  if (f.t === 'num') return '<label class="pf"><span>' + esc(lab) + '</span><input type="number" step="any" data-pk="' + f.k + '" value="' + escA(val) + '"></label>';
+  if (f.t === 'lab') return '<label class="pf"><span>' + esc(lab) + '</span><input type="text" list="pal-labs" data-pk="' + f.k + '" value="' + escA(val) + '"><datalist id="pal-labs">' + x.labels.map((k) => '<option value="' + escA(k) + '">').join('') + '</datalist></label>';
+  return '<label class="pf"><span>' + esc(lab) + '</span><input type="text" data-pk="' + f.k + '" value="' + escA(val) + '"' + (f.ph ? ' placeholder="' + escA(f.ph) + '"' : '') + ' spellcheck="false"></label>';
+}
+function renderPal(){
+  const el = $('#pal'), p = curProg();
+  if (!state.pal.open || !EDITABLE(p)) { el.hidden = true; return; }
+  const pal = state.pal, pf = palFor(p, state.progs);
+  el.hidden = false;
+  $('#pal-t').textContent = '命令一覧　' + p.prof.name;
+  let h = '';
+  if (pal.reg) {
+    const r = pal.reg, gl = (pf ? pf.groups.map((g) => g.g) : []);
+    const ex = p.prof.id === 'yaskawa' ? 'DOUT OT#({番号=1}) {状態:ON|OFF}' : p.prof.id === 'fanuc' ? '  DO[{番号=1}]={状態:ON|OFF} ;' : 'SET O{番号=1}';
+    h = '<button class="pal-back" data-ed="regcancel">← やめて一覧にもどる</button><div class="pal-it">' + (r.id ? '登録を編集' : '命令を登録') + '（' + esc(p.prof.name) + '）</div>' +
+      '<label class="pf"><span>名前（一覧に出る）</span><input type="text" data-rk="label" value="' + escA(r.label) + '" spellcheck="false"></label>' +
+      '<label class="pf"><span>グループ（空欄＝「登録した命令」）</span><input type="text" list="pal-gl" data-rk="g" value="' + escA(r.g) + '"><datalist id="pal-gl">' + gl.map((g) => '<option value="' + escA(g) + '">').join('') + '</datalist></label>' +
+      '<label class="pf"><span>書式（1行に1命令。複数行なら、そのまま複数行が入る）</span><textarea data-rk="tpl" rows="4" spellcheck="false" placeholder="' + escA(ex) + '">' + esc(r.tpl) + '</textarea></label>' +
+      '<div class="note" style="margin:0 0 8px">入力欄にしたい所を <b>{欄名}</b> で囲みます。<br><b>{番号=1}</b> 初期値つき　<b>{状態:ON|OFF}</b> 選択式　<b>{#pos}</b> 新しい位置の番号　<b>{#lab}</b> 新しいラベル番号' + (p.prof.id === 'yaskawa' ? '<br>安川の移動は、位置を <b>C99999</b> と書くと、書き出すときに連番になります（例：MOVJ C99999 VJ={速度=50}）' : '') + '</div>' +
+      '<label class="pf"><span>説明（省略可）</span><input type="text" data-rk="desc" value="' + escA(r.desc) + '"></label>' +
+      '<div class="pal-act"><button class="btn primary sm" data-ed="regsave">登録する</button>' + (r.id ? ' <button class="btn sm" data-ed="regdel">この登録を消す</button>' : '') + '</div>';
+  } else if (pal.item) {
+    const it = pal.item === '__txt' ? { label: '文字で直接入力', desc: '1行ずつ、そのまま入れます（空の行は無視）。書き方は、そのメーカーの命令のとおりに', f: [] } : (pf ? pf.groups.flatMap((g) => g.items).find((q) => q.id === pal.item) : null);
+    if (!it) { pal.item = null; return renderPal(); }
+    h = '<button class="pal-back" data-ed="palback">← 一覧にもどる</button><div class="pal-it">' + esc(it.label) + '</div>' + (it.desc ? '<div class="note" style="margin:0 0 8px">' + esc(it.desc) + '</div>' : '');
+    if (pal.item === '__txt') h += '<textarea data-pk="text" rows="5" spellcheck="false" placeholder="例：' + escA(p.prof.id === 'yaskawa' ? "DOUT OT#(1) ON" : p.prof.id === 'fanuc' ? '  DO[1]=ON ;' : 'SET O1') + '">' + esc(pal.vals.text || '') + '</textarea>';
+    else h += it.f.filter((f) => !f.when || f.when(pal.vals)).map((f) => palFieldHtml(f, pal.vals, pf.x)).join('');
+    h += '<div class="pal-act"><button class="btn primary sm" data-ed="palins">選択行の下に入れる</button>' + (it.custom ? ' <button class="btn sm" data-ed="regedit">この登録を編集</button>' : '') + '</div>';
+  } else if (pf) {
+    const ti = Math.max(0, Math.min(pal.tab || 0, pf.groups.length - 1)), g = pf.groups[ti], last = (pal.last || {})[p.prof.id];
+    const q = (pal.q || '').trim().toLowerCase(), search = '<input id="pal-q" class="pal-q" type="search" data-pq="1" placeholder="命令を探す（名前・説明・グループ）" value="' + escA(pal.q || '') + '" spellcheck="false">';
+    if (q) {
+      const hits = pf.groups.flatMap((g) => g.items.map((it) => ({ g, it }))).filter(({ g, it }) => (it.label + ' ' + (it.desc || '') + ' ' + g.g).toLowerCase().includes(q));
+      h = search + '<div class="pal-g">' + hits.length + ' 件</div><div class="pal-grid">' + hits.map(({ g, it }) => '<button class="pal-i" data-pal="' + it.id + '" title="' + escA(g.g + (it.desc ? '：' + it.desc : '')) + '">' + esc(it.label) + '</button>').join('') + '</div>' +
+        '<div class="pal-g">その他の入れ方</div><div class="pal-grid"><button class="pal-i" data-pal="__txt">文字で直接入力…</button><button class="pal-i" data-ed="regnew">＋ 命令を登録…</button></div>';
+      $('#pal-body').innerHTML = h; return;
+    }
+    let pg = null;
+    h = search + '<div class="pal-tabs' + (pf.groups.length > 9 ? ' two' : '') + '">' + pf.groups.map((q, i) => {
+      const head = q.page != null && q.page !== pg ? '<div class="pal-pg">教示 ' + q.page + '</div>' : ''; pg = q.page != null ? q.page : pg;
+      return head + '<button class="pal-tab' + (i === ti ? ' on' : '') + '" data-ptab="' + i + '">' + (q.n ? q.n + ' ' : '') + esc(q.g) + '</button>';
+    }).join('') +
+      '<button class="pal-tab sub" data-ed="dupone" title="選択行と同じ命令を、すぐ下に入れます">同上</button>' +
+      '<button class="pal-tab sub" data-ed="palprev"' + (last ? '' : ' disabled') + ' title="' + escA(last ? '前回入れた命令：' + last.label : 'まだ入れていません') + '">前回</button></div>' +
+      '<div class="pal-g">' + (g.n ? g.n + ' ' : '') + esc(g.g) + '</div><div class="pal-grid">' + (g.items.length ? g.items.map((it) => '<button class="pal-i" data-pal="' + it.id + '" title="' + escA(it.desc || '') + '">' + esc(it.label) + '</button>').join('') : '<div class="note" style="grid-column:1/3;margin:0">このグループには、まだ命令がありません。「＋ 命令を登録」で足せます。</div>') + '</div>' +
+      '<div class="pal-g">その他の入れ方</div><div class="pal-grid"><button class="pal-i" data-pal="__txt">文字で直接入力…</button><button class="pal-i" data-ed="regnew">＋ 命令を登録…</button></div>';
+  } else h = '<div class="note">このメーカーの命令一覧はありません。「文字で直接入力」を使ってください。</div><div class="pal-grid"><button class="pal-i" data-pal="__txt">文字で直接入力…</button></div>';
+  $('#pal-body').innerHTML = h;
+}
+const savePalCustom = () => { try { localStorage.setItem('tpn-palette-v1', JSON.stringify(PAL_CUSTOM)); } catch (e) {} };
+try { PAL_CUSTOM = JSON.parse(localStorage.getItem('tpn-palette-v1') || '{}') || {}; } catch (e) { PAL_CUSTOM = {}; }
+function palReg(act, p){
+  const pal = state.pal, mk = p.prof.id;
+  if (act === 'regnew') pal.reg = { id: null, label: '', g: '', tpl: '', desc: '' };
+  else if (act === 'regedit') { const c = (PAL_CUSTOM[mk] || []).find((q) => q.id === pal.item); if (!c) return; pal.reg = Object.assign({}, c); pal.item = null; }
+  else if (act === 'regcancel') pal.reg = null;
+  else if (act === 'regdel') { if (!confirm('「' + pal.reg.label + '」の登録を消しますか？')) return; PAL_CUSTOM[mk] = (PAL_CUSTOM[mk] || []).filter((q) => q.id !== pal.reg.id); savePalCustom(); pal.reg = null; toast('登録を消しました'); }
+  else if (act === 'regsave') {
+    const r = pal.reg;
+    if (!r.label.trim()) return toast('名前を入れてください');
+    if (!r.tpl.trim()) return toast('書式を入れてください');
+    const list = PAL_CUSTOM[mk] = PAL_CUSTOM[mk] || [], c = { id: r.id || 'u' + Date.now().toString(36), label: r.label.trim(), g: (r.g || '').trim(), tpl: r.tpl.replace(/\s+$/, ''), desc: (r.desc || '').trim() };
+    const i = list.findIndex((q) => q.id === c.id); if (i >= 0) list[i] = c; else list.push(c);
+    savePalCustom(); pal.reg = null; toast('「' + c.label + '」を登録しました（' + p.prof.name + '）');
+  }
+  renderPal();
+}
+function palInsert(){
+  const p = curProg(), pal = state.pal; if (!EDITABLE(p) || !pal.item) return;
+  edGuard(p);
+  const lines = pal.item === '__txt' ? String(pal.vals.text || '').split(/\r?\n/).map((s) => s.replace(/\s+$/, '')).filter((s) => s !== '') : palBuild(p, state.progs, pal.item, pal.vals);
+  if (!lines.length) return toast('追加する行がありません');
+  const at = p.lines.length ? state.sel + 1 : 0;
+  if (pal.item !== '__txt') { const pf = palFor(p, state.progs), it = pf && pf.groups.flatMap((g) => g.items).find((q) => q.id === pal.item); if (it) (pal.last = pal.last || {})[p.prof.id] = { id: it.id, label: it.label, vals: Object.assign({}, pal.vals) }; }
+  editInsert(p, at, lines); state.sel = at; pal.item = null;
+  afterEdit(); toast(lines.length > 1 ? lines.length + ' 行を追加しました' : '1行を追加しました');
+}
+
+// ---- 書き出し ----
+function exportEdited(p, which){
+  let r; try { r = serializeProgram(p, state.progs); } catch (e) { return toast('書き出せません：' + e.message); }
+  const enc = p.encoding || 'Shift-JIS', eol = p.eol || '\r\n', bad = [];
+  const one = (fname, text) => { const q = encodeText(text, enc, eol); q.bad.forEach((c) => { if (!bad.includes(c)) bad.push(c); }); downloadBytes(fname, q.bytes); };
+  const issues = editIssues(p);
+  if (which !== 'pose') one(r.fname || p.fname, r.text);
+  if (r.extra && which !== 'main') one(r.extra.fname, r.extra.text);
+  toast((which === 'pose' && r.extra ? r.extra.fname : (r.fname || p.fname)) + ' を書き出しました（' + enc + '・' + (eol === '\r\n' ? 'CRLF' : 'LF') + '）。' + (r.added ? '未教示の位置を ' + r.added + ' 件作りました。' : '') +
+    (issues.length ? ' ※確認が必要な点が ' + issues.length + ' 件あります。' : '') + (bad.length ? ' 文字コードにない文字「' + bad.join('') + '」は ? にしました。' : ''));
+}
+
+// ---- 右側：編集の確認 ----
+function editCard(p){
+  if (!EDITABLE(p)) return '';
+  if (p.rtOk === undefined && !isDirty(p)) p.rtOk = roundTripOk(p, state.progs);
+  let h = '';
+  if (isDirty(p)) {
+    const iss = editIssues(p);
+    h += '<div class="card"><h2>編集の確認</h2>' + (iss.length ? '<ul class="iss">' + iss.slice(0, 30).map((q) => '<li><a href="#" data-goto="' + q.i + '" onclick="return false">' + (q.i + 1) + ' 行目</a>　' + esc(q.msg) + '</li>').join('') + '</ul>' : '<div class="note" style="margin-top:0">飛び先・ブロックの対応に、問題は見つかりませんでした。</div>') +
+      '<div class="note">位置データは、元のものを引き継ぎます。追加した移動は「未教示」の位置を作ります（教示は実機で）。' + (p.flow ? '<br>メーカーを切り替えると、編集した内容は失われます。' : '') + '</div></div>';
+  }
+  if (p.rtOk === false) h += '<div class="card"><h2>書き戻しについて</h2><div class="note warn" style="margin-top:0">このファイルは、何も変えずに書き出しても、元のファイルと完全には同じになりません（書式の違いなど）。編集して書き出したら、元のファイルと見比べてから使ってください。</div></div>';
+  return h;
+}
+
+(function(){   // 命令一覧のウィンドウ：タイトルをつかんで動かす・入力・Enter
+  const box = $('#pal'), h = $('#pal-h'); let d = null;
+  h.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) return; const r = box.getBoundingClientRect(); d = { dx: e.clientX - r.left, dy: e.clientY - r.top }; h.setPointerCapture(e.pointerId); });
+  h.addEventListener('pointermove', (e) => { if (!d) return; box.style.left = Math.max(0, Math.min(innerWidth - 120, e.clientX - d.dx)) + 'px'; box.style.top = Math.max(0, Math.min(innerHeight - 60, e.clientY - d.dy)) + 'px'; box.style.right = 'auto'; box.style.bottom = 'auto'; });
+  h.addEventListener('pointerup', () => { d = null; });
+  const upd = (e) => { const d = e.target.dataset || {};
+    if (d.pq) { state.pal.q = e.target.value; renderPal(); const i = $('#pal-q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } return; } if (d.pk) state.pal.vals[d.pk] = e.target.value; else if (d.rk && state.pal.reg) state.pal.reg[d.rk] = e.target.value; };
+  box.addEventListener('input', upd);
+  box.addEventListener('change', (e) => { if ((e.target.dataset || {}).pq) return; upd(e); if (e.target.tagName === 'SELECT') renderPal(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (state.pal.reg) { state.pal.reg = null; renderPal(); } else if (state.pal.item) { state.pal.item = null; renderPal(); } else togglePal(false); }
+    else if (e.key === 'Enter' && state.pal.item && !state.pal.reg && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON') { e.preventDefault(); upd(e); palInsert(); }
+  });
+  document.addEventListener('keydown', (e) => {   // 行の編集欄
+    if (e.target.id !== 'edl-in') return;
+    if (e.key === 'Enter') { e.preventDefault(); finishLineEdit(curProg(), true); } else if (e.key === 'Escape') { e.preventDefault(); finishLineEdit(curProg(), false); }
+  });
+  window.addEventListener('beforeunload', (e) => { if (state.progs.some(isDirty)) { e.preventDefault(); e.returnValue = ''; } });
+})();
 
 // ---- サンプル（このアプリ用に作った架空のデータ） ----
 const SAMPLE_FLOW = { format: 'tpn-flow/1', name: 'PICK_DEMO', source: { app: 'sample', vendorHint: 'fanuc' }, steps: [
