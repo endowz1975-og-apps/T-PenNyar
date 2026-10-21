@@ -890,6 +890,8 @@ function sigNum(ctx, sig, kind){
 }
 const spd = (s) => (s && s.speed && s.speed.value != null && !isNaN(+s.speed.value) ? { v: +s.speed.value, u: s.speed.unit || '' } : null);
 
+// 条件が「式」の形（I005>3、LB001<1 OREXP …）かどうか。式でなければ、くり返しはラベルとジャンプにして、条件は注記にする
+const looksExpr = (c) => /^\s*[A-Za-z_][\w%!$\[\]#()]*\s*(?:<>|<=|>=|=|<|>)/.test(String(c || ''));
 const GEN = {};
 // ---- FANUC（日本語表示。実データの .LS と同じ書き方） ----
 GEN.fanuc = {
@@ -924,7 +926,12 @@ GEN.fanuc = {
   call(ctx, s){ this.line(ctx, 'ﾖﾋﾞﾀﾞｼ ' + s.program); },
   raw(ctx, s){ this.line(ctx, s.text); },
   ifBlock(ctx, s, body){
-    const y = this.lab(ctx, '__y' + (++ctx.seq)), e = this.lab(ctx, '__e' + ctx.seq); gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
+    gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
+    if (ctx.gopts && ctx.gopts.fanucIf === 'block') {   // IF (条件) THEN … ELSE … ENDIF（マニュアル 4.7.5。7DC3 系列以降）
+      gwarn(ctx, 'IF／THEN／ELSE／ENDIF は 7DC3 系列以降のソフトで使えます');
+      this.line(ctx, 'IF (' + (s.cond || '') + ') THEN'); body(s.then || []); if ((s.else || []).length) { this.line(ctx, 'ELSE'); body(s.else); } this.line(ctx, 'ENDIF'); return;
+    }
+    const y = this.lab(ctx, '__y' + (++ctx.seq)), e = this.lab(ctx, '__e' + ctx.seq);
     this.line(ctx, 'ﾓｼ ' + (s.cond || '') + ',ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + y + ']'); body(s.else || []);
     this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + e + ']'); this.line(ctx, 'ﾗﾍﾞﾙ[' + y + ']'); body(s.then || []); this.line(ctx, 'ﾗﾍﾞﾙ[' + e + ']');
   },
@@ -966,8 +973,10 @@ GEN.yaskawa = {
       this.line(ctx, 'MOVJ' + this.refs(ctx, p) + ' VJ=' + v.toFixed(2) + pl, true);
     } else {
       let v = 100; if (sp && sp.u === 'mm/s') v = sp.v; else if (sp && sp.u === 'cm/min') v = sp.v / 6; else if (sp) gwarn(ctx, '直線・円弧の速度は mm/s か cm/min で指定します。V=100.0 にしました');
-      if (mo === 'circular') gwarn(ctx, '円弧（MOVC）は書式を未確認です。実機で確認してください');
-      this.line(ctx, (mo === 'circular' ? 'MOVC' : 'MOVL') + this.refs(ctx, p) + ' V=' + v.toFixed(1) + pl, true);
+      if (mo === 'circular') {   // 円弧は、連続した MOVC のステップ（3点を通る円弧）で作る（INFORM 解説書 2-147〜2-154）
+        const p2 = allocPos(ctx), p3 = allocPos(ctx); gwarn(ctx, '円弧は、連続した3つの MOVC（始点・経由点・終点）で表します');
+        [p, p2, p3].forEach((q) => this.line(ctx, 'MOVC' + this.refs(ctx, q) + ' V=' + v.toFixed(1) + pl, true));
+      } else this.line(ctx, 'MOVL' + this.refs(ctx, p) + ' V=' + v.toFixed(1) + pl, true);
     }
   },
   ioSet(ctx, s){ this.line(ctx, 'DOUT OT#(' + sigNum(ctx, s.signal, '出力') + ') ' + (s.state === 'off' ? 'OFF' : 'ON')); },
@@ -986,10 +995,12 @@ GEN.yaskawa = {
   call(ctx, s){ this.line(ctx, 'CALL JOB:' + s.program); },
   raw(ctx, s){ this.line(ctx, s.text); },
   ifBlock(ctx, s, body){
-    gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）'); gwarn(ctx, 'IFTHEN／ELSE／ENDIF の書式は未確認です（実データの形に合わせています）');
-    this.line(ctx, 'IFTHEN ' + (s.cond || '')); body(s.then || []); if ((s.else || []).length) { this.line(ctx, 'ELSE'); body(s.else); } this.line(ctx, 'ENDIF');
+    gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
+    gwarn(ctx, 'IFTHENEXP／WHILEEXP は、NX100 の INFORM 解説書には載っていない命令です（実データでは新しい機種向けに使われています）');
+    this.line(ctx, 'IFTHENEXP ' + (s.cond || '')); body(s.then || []); if ((s.else || []).length) { this.line(ctx, 'ELSE'); body(s.else); } this.line(ctx, 'ENDIF');
   },
   loopBlock(ctx, s, body){
+    if (looksExpr(s.cond)) { this.line(ctx, 'WHILEEXP ' + s.cond); body(s.body || []); this.line(ctx, 'ENDWHILE'); gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）'); return; }
     const t = this.lab(ctx, '__l' + (++ctx.seq)); this.line(ctx, '*' + t); body(s.body || []);
     this.comment(ctx, 'ﾙｰﾌﾟ条件:' + (s.cond || '')); this.line(ctx, 'JUMP *' + t); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
@@ -1063,11 +1074,11 @@ GEN.nachi = {
   },
   raw(ctx, s){ this.line(ctx, s.text); },
   ifBlock(ctx, s, body){
-    const k = ++ctx.seq, y = 'Y' + k, n = 'N' + k, e = 'E' + k; gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
-    this.line(ctx, 'IF ' + (s.cond || '') + ' THEN *' + y + ' ELSE *' + n); this.line(ctx, '*' + y); body(s.then || []); this.line(ctx, 'GOTO *' + e);
-    this.line(ctx, '*' + n); body(s.else || []); this.line(ctx, '*' + e);
+    gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');   // IF 条件式 … ELSE … ENDIF（ロボット言語 2-68）
+    this.line(ctx, 'IF ' + (s.cond || '')); body(s.then || []); if ((s.else || []).length) { this.line(ctx, 'ELSE'); body(s.else); } this.line(ctx, 'ENDIF');
   },
   loopBlock(ctx, s, body){
+    if (looksExpr(s.cond)) { this.line(ctx, 'WHILE ' + s.cond); body(s.body || []); this.line(ctx, 'ENDW'); gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）'); return; }
     const t = 'LOOP' + (++ctx.seq); this.line(ctx, '*' + t); body(s.body || []);
     this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'GOTO *' + t); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
@@ -1136,10 +1147,10 @@ function encodeText(text, enc, eol){
 }
 
 // フロー → { fname, text, warnings, extra? }
-function flowToProgram(flow, makerId, tpl){
+function flowToProgram(flow, makerId, tpl, gopts){
   const G = GEN[makerId]; if (!G) throw new Error('このメーカーへの書き換えには未対応です：' + makerId);
   const bad = validateFlow(flow); if (bad) throw new Error(bad);
-  const ctx = newGenCtx(); if (tpl && tpl.maker !== makerId) tpl = null;
+  const ctx = newGenCtx(); ctx.gopts = gopts || {}; if (tpl && tpl.maker !== makerId) tpl = null;
   if (G.opts) ctx.opts = G.opts(tpl);
   genRunSteps(flow.steps, ctx, G);
   const r = G.finish(ctx, flow, tpl); r.warnings = ctx.warn; if (tpl) r.warnings.unshift('雛形「' + tpl.fname + '」のヘッダと位置の部分を使っています'); r.usedTemplate = !!tpl; return r;
@@ -1326,7 +1337,7 @@ function addProgram(fname, buf){
 // ---- フロー（共通の命令列）を、メーカーの形で表示 ----
 const MAKER_NAMES = { fanuc: 'FANUC', yaskawa: '安川', nachi: 'NACHI' };
 function showFlow(flow, makerId, srcName){
-  const tpl = state.templates[makerId] || null, r = flowToProgram(flow, makerId, tpl), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
+  const tpl = state.templates[makerId] || null, r = flowToProgram(flow, makerId, tpl, state.genOpts), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
   const key = (srcName || '') + '|' + (flow.name || '');
   const make = (fname, text, extra) => { const p = parseProgram(text, fname, prof); p.enc = '（共通の命令列から生成）'; p.flowKey = key; return Object.assign(p, extra || {}); };
   const hint = flow.source && flow.source.vendorHint;
@@ -1347,6 +1358,9 @@ function addFlow(flow, srcName){
   toast('フロー「' + (flow.name || '') + '」を読み込みました。下書きの文に直して表示しています。');
 }
 // ---- 雛形（実機の空データ）の保存と、ファイルへの書き出し ----
+// 書き換えの選択（FANUC の条件分岐の形：jump＝ﾓｼ＋ジャンプ（従来・どの機種でも）／block＝IF THEN ENDIF（7DC3 系列以降））
+try { state.genOpts = Object.assign({ fanucIf: 'jump' }, JSON.parse(localStorage.getItem('tpn-genopts') || '{}')); } catch (e) { state.genOpts = { fanucIf: 'jump' }; }
+const saveGenOpts = () => { try { localStorage.setItem('tpn-genopts', JSON.stringify(state.genOpts)); } catch (e) {} };
 const saveTemplates = () => { try { localStorage.setItem('tpn-templates-v1', JSON.stringify(state.templates)); } catch (e) {} };
 try { state.templates = JSON.parse(localStorage.getItem('tpn-templates-v1') || '{}'); } catch (e) { state.templates = {}; }
 function downloadBytes(fname, bytes){ const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' })); a.download = fname; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
@@ -1369,6 +1383,7 @@ function flowCard(p){
   const tpl = state.templates[p.flowMaker], canTpl = p.flowMaker === 'fanuc' || p.flowMaker === 'yaskawa';
   return '<div class="card"><h2>このフローを、どのメーカーの形で見るか</h2><div class="seg" style="margin-top:4px">' +
     Object.keys(MAKER_NAMES).map((k) => '<button data-fm="' + k + '"' + (p.flowMaker === k ? ' class="on"' : '') + '>' + MAKER_NAMES[k] + '</button>').join('') + '</div>' +
+    (p.flowMaker === 'fanuc' ? '<div class="note" style="margin-top:8px">条件分岐の形：</div><div class="seg" style="margin-top:2px"><button data-gopt="jump"' + (state.genOpts.fanucIf === 'jump' ? ' class="on"' : '') + '>ﾓｼ＋ジャンプ（従来）</button><button data-gopt="block"' + (state.genOpts.fanucIf === 'block' ? ' class="on"' : '') + '>IF THEN ENDIF（7DC3系列以降）</button></div>' : '') +
     '<div class="note">位置は現場で教示します（位置の枠は未教示のまま作ります）。</div></div>' +
     '<div class="card"><h2>ファイルに書き出す</h2><div class="note" style="margin-top:0">' +
     (canTpl ? (tpl ? '雛形「' + esc(tpl.fname) + '」のヘッダと位置の部分を使っています。' : '雛形がないため、ヘッダは簡易のものです。実機の空データを開いて「雛形にする」を押すと、そのヘッダで書き出せます。') : 'NACHI はヘッダを持たないため、雛形は不要です（位置は別のポーズファイルに書き出します）。') + '</div>' +
@@ -1529,6 +1544,7 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
+  else if (t.dataset && t.dataset.gopt) { const p = curProg(); state.genOpts.fanucIf = t.dataset.gopt; saveGenOpts(); if (p && p.flow) showFlow(p.flow, p.flowMaker, p.flowSrc); }
   else if (t.dataset && t.dataset.exp) { const p = curProg(); if (p && p.flow && p.out) exportGenerated(p, t.dataset.exp); }
   else if (t.dataset && t.dataset.tpl === 'set') {
     const p = curProg(), tpl = p && p.srcText ? captureTemplate(p, p.srcText, p.fname) : null;
