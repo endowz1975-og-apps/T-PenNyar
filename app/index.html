@@ -146,6 +146,8 @@
   <h1>T-PenNyar<small>ロボットの教示ファイルを、操作盤みたいに眺める</small></h1>
   <span class="sp"></span>
   <span id="opts"></span>
+  <button class="btn" id="flow-open" title="SequenNyar から書き出したフロー（共通の命令列）を、メーカーの形で表示します">フローを開く</button>
+  <input type="file" id="flow-file" accept=".json,application/json" hidden>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
@@ -583,7 +585,7 @@ function readFanucLs(text, prof){
     else if (sec === 'MN') {
       const m = raw.match(/^\s*(\d+):(.*)$/);
       if (m) { cur = { no: +m[1], text: m[2].replace(/\s+$/, '') }; prog.lines.push(cur); }
-      else if (cur && raw.trim() !== '') cur.text += ' ' + raw.trim();
+      else if (cur && raw.trim() !== '') cur.text += ' ' + raw.trim().replace(/^:\s*/, '');   // 続き行の先頭の「:」は取り除く
     } else if (sec === 'POS') posLines.push(raw);
   }
   const re = /([^\s\[\]{}]+)\[(\d+)(?::([^\]]*))?\]\s*\{([\s\S]*?)\}\s*;/g;
@@ -866,6 +868,206 @@ function findProgIndex(progs, key, from){
   const k = normName(key);
   return progs.findIndex((p) => normName(p.name) === k || normName(p.fname) === k);
 }
+// ============ 共通の命令列（tpn-flow/1）→ 各メーカーの形 ============
+// 書き換えた文は、既存の読み取り（parseProgram）で読み直して表示する。docs/共通の命令列.md・基本7命令の書式.md を参照。
+const halfW = (c) => ((c >= '｡' && c <= 'ﾟ') || c.charCodeAt(0) < 0x80 ? 1 : 2);
+function cutW(s, max){ let o = '', w = 0; for (const c of s) { const cw = halfW(c); if (w + cw > max) break; o += c; w += cw; } return o; }
+const strW = (s) => [...s].reduce((a, c) => a + halfW(c), 0);
+const pad = (n, w) => String(n).padStart(w, '0');
+const asciiName = (s, max, dash) => cutW(String(s || '').replace(dash ? /[^A-Za-z0-9_-]+/g : /[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '') || 'FLOW', max);
+function validateFlow(f){ return !f || f.format !== 'tpn-flow/1' || !Array.isArray(f.steps) ? '共通の命令列（tpn-flow/1）ではありません' : ''; }
+
+function newGenCtx(){ return { out: [], warn: [], maxPos: 0, positions: [], labels: {}, labelSeq: 0, progs: {}, progSeq: 100, seq: 0, tmo: [] }; }
+const gwarn = (ctx, msg) => { if (!ctx.warn.includes(msg)) ctx.warn.push(msg); };
+function allocPos(ctx, p){
+  const n = Number.isInteger(p) && p > 0 ? p : ctx.maxPos + 1;
+  ctx.maxPos = Math.max(ctx.maxPos, n); if (!ctx.positions.includes(n)) ctx.positions.push(n); return n;
+}
+function sigNum(ctx, sig, kind){
+  const n = sig && Number.isInteger(+sig.n) && +sig.n > 0 ? +sig.n : null;
+  if (n === null) { gwarn(ctx, kind + 'の信号番号が未指定のため、仮に 1 番にしました'); return 1; }
+  return n;
+}
+const spd = (s) => (s && s.speed && s.speed.value != null && !isNaN(+s.speed.value) ? { v: +s.speed.value, u: s.speed.unit || '' } : null);
+
+const GEN = {};
+// ---- FANUC（日本語表示。実データの .LS と同じ書き方） ----
+GEN.fanuc = {
+  label: 'FANUC', ext: 'LS',
+  lab(ctx, name){ if (!(name in ctx.labels)) ctx.labels[name] = ++ctx.labelSeq; return ctx.labels[name]; },
+  line(ctx, t){ ctx.out.push({ t: '  ' + t + ' ;' }); },
+  comment(ctx, text){ const c = cutW(text, 32); if (c !== text) gwarn(ctx, 'コメントを32文字に切り詰めました'); this.line(ctx, '!' + c); },
+  move(ctx, s){
+    const mo = s.motion || 'joint', sp = spd(s), term = s.stop === 'blend' ? 'ﾅﾒﾗｶ100' : 'ｲﾁｷﾞﾒ'; let speed;
+    if (mo === 'joint') { if (!sp) speed = '100%'; else if (!sp.u || sp.u === '%') speed = sp.v + '%'; else { gwarn(ctx, '関節の速度は % で指定します。100% にしました'); speed = '100%'; } }
+    else if (sp && sp.u === 'mm/s') speed = sp.v + 'mm/sec';
+    else if (sp && sp.u === 'cm/min') speed = sp.v + 'cm/min';
+    else { if (sp) gwarn(ctx, '直線・円弧の速度は mm/s か cm/min で指定します。500mm/sec にしました'); speed = '500mm/sec'; }
+    const p = allocPos(ctx, s.pos);
+    if (mo === 'circular') { const q = allocPos(ctx); ctx.out.push({ t: 'ｴﾝｺ ｲﾁ[' + p + ']    \n    :  ｲﾁ[' + q + '] ' + speed + ' ' + term + '    ;', m: true }); }
+    else ctx.out.push({ t: (mo === 'joint' ? 'ｶｸｼﾞｸ' : 'ﾁｮｸｾﾝ') + ' ｲﾁ[' + p + '] ' + speed + ' ' + term + '    ;', m: true });
+  },
+  ioSet(ctx, s){ this.line(ctx, 'DO[' + sigNum(ctx, s.signal, '出力') + ']=' + (s.state === 'off' ? 'ｵﾌ' : 'ｵﾝ')); },
+  ioWait(ctx, s){
+    const n = sigNum(ctx, s.signal, '入力'); let tail = '';
+    if (s.timeoutSec != null || s.onTimeout) {
+      const lab = s.onTimeout && s.onTimeout.label ? this.lab(ctx, s.onTimeout.label) : this.lab(ctx, '__timeout' + (++ctx.seq));
+      if (s.timeoutSec != null) this.comment(ctx, 'ﾀｲﾑｱｳﾄ ' + s.timeoutSec + '秒（ｼｽﾃﾑ設定で指定）');
+      gwarn(ctx, 'FANUC は待ち時間を命令に書けません（システム設定「待機命令時間制限」で指定）');
+      tail = ' ｼﾞｶﾝｷﾞﾚ,ﾗﾍﾞﾙ[' + lab + ']'; if (!(s.onTimeout && s.onTimeout.label)) ctx.tmo.push(lab);
+    }
+    this.line(ctx, 'ﾀｲｷ DI[' + n + ']=' + (s.state === 'off' ? 'ｵﾌ' : 'ｵﾝ') + tail);
+  },
+  waitTime(ctx, s){ this.line(ctx, 'ﾀｲｷ ' + Number(s.sec || 0).toFixed(2) + '(sec)'); },
+  label(ctx, s){ this.line(ctx, 'ﾗﾍﾞﾙ[' + this.lab(ctx, s.name) + ':' + cutW(String(s.name), 16) + ']'); },
+  jump(ctx, s){ this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + this.lab(ctx, s.to) + ']'); },
+  call(ctx, s){ this.line(ctx, 'ﾖﾋﾞﾀﾞｼ ' + s.program); },
+  raw(ctx, s){ this.line(ctx, s.text); },
+  ifBlock(ctx, s, body){
+    const y = this.lab(ctx, '__y' + (++ctx.seq)), e = this.lab(ctx, '__e' + ctx.seq); gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
+    this.line(ctx, 'ﾓｼ ' + (s.cond || '') + ',ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + y + ']'); body(s.else || []);
+    this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + e + ']'); this.line(ctx, 'ﾗﾍﾞﾙ[' + y + ']'); body(s.then || []); this.line(ctx, 'ﾗﾍﾞﾙ[' + e + ']');
+  },
+  loopBlock(ctx, s, body){
+    const t = this.lab(ctx, '__l' + (++ctx.seq)); this.line(ctx, 'ﾗﾍﾞﾙ[' + t + ']'); body(s.body || []);
+    this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + t + ']'); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
+  },
+  finish(ctx, flow){
+    if (ctx.tmo.length) this.line(ctx, 'ｼｭｳﾘｮｳ');
+    ctx.tmo.forEach((k) => { this.line(ctx, 'ﾗﾍﾞﾙ[' + k + ':ﾀｲﾑｱｳﾄ]'); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
+    const name = asciiName(flow.name, 36, false), n = ctx.out.length; let no = 0;
+    const mn = ctx.out.map((o) => { no++; return String(no).padStart(4) + ':' + o.t; });
+    const pos = ctx.positions.slice().sort((a, b) => a - b).map((p) => 'ｲﾁ[' + p + ']{\n   GP1:\n\tUF : F, UT : F,\t\tｹｲﾀｲ : \'N D B, 0, 0, 0\',\n\tX = ********  mm,\tY = ********  mm,\tZ = ********  mm,\n\tW = ******** deg,\tP = ******** deg,\tR = ******** deg\n};').join('\n');
+    return { fname: name + '.LS', text: '/PROG  ' + name + '\n/ATTR\nOWNER\t\t= MNEDITOR;\nｺﾒﾝﾄ\t\t= "' + String(flow.name || '').replace(/"/g, '') + '";\n/MN\n' + mn.join('\n') + '\n/POS\n' + pos + '\n/END\n', count: n };
+  }
+};
+
+// ---- 安川（INFORM） ----
+GEN.yaskawa = {
+  label: '安川', ext: 'JBI',
+  lab(ctx, name){ if (!(name in ctx.labels)) { ctx.labelSeq++; ctx.labels[name] = 'L' + pad(ctx.labelSeq, 3); } return ctx.labels[name]; },
+  line(ctx, t, m){ ctx.out.push({ t, m: !!m }); },
+  comment(ctx, text){ const c = cutW(text, 32); if (c !== text) gwarn(ctx, 'コメントを半角32文字に切り詰めました'); this.line(ctx, "'" + c); },
+  move(ctx, s){
+    const mo = s.motion || 'joint', sp = spd(s), pl = s.stop === 'blend' ? '' : ' PL=0', p = allocPos(ctx, s.pos);
+    if (mo === 'joint') {
+      let v = 50; if (sp && (!sp.u || sp.u === '%')) v = sp.v; else if (sp) gwarn(ctx, '関節の速度は % で指定します。VJ=50.00 にしました');
+      this.line(ctx, 'MOVJ C' + pad(p - 1, 5) + ' VJ=' + v.toFixed(2) + pl, true);
+    } else {
+      let v = 100; if (sp && sp.u === 'mm/s') v = sp.v; else if (sp && sp.u === 'cm/min') v = sp.v / 6; else if (sp) gwarn(ctx, '直線・円弧の速度は mm/s か cm/min で指定します。V=100.0 にしました');
+      if (mo === 'circular') gwarn(ctx, '円弧（MOVC）は書式を未確認です。実機で確認してください');
+      this.line(ctx, (mo === 'circular' ? 'MOVC' : 'MOVL') + ' C' + pad(p - 1, 5) + ' V=' + v.toFixed(1) + pl, true);
+    }
+  },
+  ioSet(ctx, s){ this.line(ctx, 'DOUT OT#(' + sigNum(ctx, s.signal, '出力') + ') ' + (s.state === 'off' ? 'OFF' : 'ON')); },
+  ioWait(ctx, s){
+    const n = sigNum(ctx, s.signal, '入力'), st = s.state === 'off' ? 'OFF' : 'ON';
+    this.line(ctx, 'WAIT IN#(' + n + ')=' + st + (s.timeoutSec != null ? ' T=' + Number(s.timeoutSec).toFixed(2) : ''));
+    if (s.timeoutSec != null || s.onTimeout) {
+      gwarn(ctx, '安川は時間が過ぎても分岐せず次へ進むため、直後に条件ジャンプを付けました');
+      const lab = s.onTimeout && s.onTimeout.label ? this.lab(ctx, s.onTimeout.label) : this.lab(ctx, '__timeout' + (++ctx.seq));
+      this.line(ctx, 'JUMP *' + lab + ' IF IN#(' + n + ')=' + (st === 'ON' ? 'OFF' : 'ON')); if (!(s.onTimeout && s.onTimeout.label)) ctx.tmo.push(lab);
+    }
+  },
+  waitTime(ctx, s){ this.line(ctx, 'TIMER T=' + Number(s.sec || 0).toFixed(2)); },
+  label(ctx, s){ this.line(ctx, '*' + this.lab(ctx, s.name)); },
+  jump(ctx, s){ this.line(ctx, 'JUMP *' + this.lab(ctx, s.to)); },
+  call(ctx, s){ this.line(ctx, 'CALL JOB:' + s.program); },
+  raw(ctx, s){ this.line(ctx, s.text); },
+  ifBlock(ctx, s, body){
+    gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）'); gwarn(ctx, 'IFTHEN／ELSE／ENDIF の書式は未確認です（実データの形に合わせています）');
+    this.line(ctx, 'IFTHEN ' + (s.cond || '')); body(s.then || []); if ((s.else || []).length) { this.line(ctx, 'ELSE'); body(s.else); } this.line(ctx, 'ENDIF');
+  },
+  loopBlock(ctx, s, body){
+    const t = this.lab(ctx, '__l' + (++ctx.seq)); this.line(ctx, '*' + t); body(s.body || []);
+    this.comment(ctx, 'ﾙｰﾌﾟ条件:' + (s.cond || '')); this.line(ctx, 'JUMP *' + t); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
+  },
+  finish(ctx, flow){
+    if (ctx.tmo.length) this.line(ctx, 'END');
+    ctx.tmo.forEach((k) => { this.line(ctx, '*' + k); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
+    const name = asciiName(flow.name, 8, true);
+    const n = ctx.positions.length, pulse = ctx.positions.slice().sort((a, b) => a - b).map((p) => 'C' + pad(p - 1, 5) + '=0,0,0,0,0,0').join('\n');
+    const d = new Date(), ds = d.getFullYear() + '/' + pad(d.getMonth() + 1, 2) + '/' + pad(d.getDate(), 2) + ' ' + pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2);
+    return { fname: name + '.JBI', count: ctx.out.length, text: '/JOB\n//NAME ' + name + '\n//POS\n///NPOS ' + n + ',0,0,0,0,0\n///TOOL 0\n///POSTYPE PULSE\n///PULSE\n' + pulse + '\n//INST\n///DATE ' + ds + '\n///COMM ' + cutW(String(flow.name || ''), 32) + '\n///ATTR SC,RW\n///GROUP1 RB1\nNOP\n' + ctx.out.map((o) => o.t).join('\n') + '\nEND\n' };
+  }
+};
+
+// ---- NACHI（FD） ----
+GEN.nachi = {
+  label: 'NACHI', ext: '100',
+  lab(ctx, name){ if (!(name in ctx.labels)) { ctx.labelSeq++; ctx.labels[name] = /^[A-Za-z_]\w{0,19}$/.test(name) ? name : 'L' + ctx.labelSeq; } return ctx.labels[name]; },
+  line(ctx, t, m){ ctx.out.push({ t, m: !!m }); },
+  comment(ctx, text){ this.line(ctx, 'REM "' + String(text).replace(/"/g, "'") + '"'); },
+  move(ctx, s){
+    const mo = s.motion || 'joint', sp = spd(s), a = s.stop === 'blend' ? '1' : '1P'; let sc;
+    if (mo === 'joint') { if (!sp) sc = 'R=10.0'; else if (!sp.u || sp.u === '%') sc = 'R=' + sp.v.toFixed(1); else { gwarn(ctx, '関節の速度は % で指定します。R=10.0 にしました'); sc = 'R=10.0'; } }
+    else if (sp && sp.u === 'mm/s') sc = 'S=' + sp.v; else if (sp && sp.u === 'cm/min') sc = 'S=' + Math.round(sp.v / 6 * 10) / 10;
+    else { if (sp) gwarn(ctx, '直線・円弧の速度は mm/s か cm/min で指定します。S=100 にしました'); sc = 'S=100'; }
+    const p = allocPos(ctx, s.pos);
+    if (mo === 'circular') { const q = allocPos(ctx); this.line(ctx, 'MOVEX A=1,AC=0,SM=0,M1X,C1,P' + p + ',' + sc + ',H=1,MS', true); this.line(ctx, 'MOVEX A=' + a + ',AC=0,SM=0,M1X,C2,P' + q + ',' + sc + ',H=1,MS', true); }
+    else this.line(ctx, 'MOVEX A=' + a + ',AC=0,SM=0,M1X,' + (mo === 'joint' ? 'P' : 'L') + ',P' + p + ',' + sc + ',H=1,MS', true);
+  },
+  ioSet(ctx, s){ this.line(ctx, (s.state === 'off' ? 'RESET O' : 'SET O') + sigNum(ctx, s.signal, '出力')); },
+  ioWait(ctx, s){
+    const n = sigNum(ctx, s.signal, '入力');
+    if (s.timeoutSec != null || s.onTimeout) { this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ ' + (s.timeoutSec != null ? s.timeoutSec : '') + '秒 → WAIT I' + n + ',秒,ｽﾃｯﾌﾟ番号 で実装'); gwarn(ctx, 'NACHI の時間付き入力待ちは退避先がステップ番号のため、WAITI（時間なし）＋注記にしました'); }
+    this.line(ctx, (s.state === 'off' ? 'WAITJ I' : 'WAITI I') + n);
+  },
+  waitTime(ctx, s){ this.line(ctx, 'DELAY ' + Number(s.sec || 0)); },
+  label(ctx, s){ this.line(ctx, '*' + this.lab(ctx, s.name)); },
+  jump(ctx, s){ this.line(ctx, 'GOTO *' + this.lab(ctx, s.to)); },
+  call(ctx, s){
+    let num = /^\d+$/.test(String(s.program)) ? +s.program : null;
+    if (num === null) { if (!(s.program in ctx.progs)) ctx.progs[s.program] = ++ctx.progSeq; num = ctx.progs[s.program]; gwarn(ctx, 'NACHI は番号でプログラムを呼びます。「' + s.program + '」に仮の番号 ' + num + ' を割り当てました'); }
+    this.line(ctx, 'CALLP ' + num);
+  },
+  raw(ctx, s){ this.line(ctx, s.text); },
+  ifBlock(ctx, s, body){
+    const k = ++ctx.seq, y = 'Y' + k, n = 'N' + k, e = 'E' + k; gwarn(ctx, '条件式は自由入力のまま通しています（メーカーの書式には未変換）');
+    this.line(ctx, 'IF ' + (s.cond || '') + ' THEN *' + y + ' ELSE *' + n); this.line(ctx, '*' + y); body(s.then || []); this.line(ctx, 'GOTO *' + e);
+    this.line(ctx, '*' + n); body(s.else || []); this.line(ctx, '*' + e);
+  },
+  loopBlock(ctx, s, body){
+    const t = 'LOOP' + (++ctx.seq); this.line(ctx, '*' + t); body(s.body || []);
+    this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'GOTO *' + t); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
+  },
+  finish(ctx, flow){
+    const base = asciiName(flow.name, 12, true);
+    const pose = ctx.positions.slice().sort((a, b) => a - b).map((p) => p + '  (0,0,0,0,0,0), CONF=0000').join('\n');
+    return { fname: base + '-A.100', count: ctx.out.length, text: 'REM "Prg.100 ' + String(flow.name || '').replace(/"/g, "'") + '"\n*Start\n' + ctx.out.map((o) => o.t).join('\n') + '\nEND\n',
+      extra: ctx.positions.length ? { fname: base + '-P-A.001', text: pose + '\n' } : null };
+  }
+};
+
+function genRunSteps(steps, ctx, G){
+  const run = (list) => genRunSteps(list, ctx, G);
+  for (const s of steps || []) {
+    if (s.note && s.kind !== 'comment') G.comment(ctx, s.note);
+    switch (s.kind) {
+      case 'move': G.move(ctx, s); break;
+      case 'io_set': G.ioSet(ctx, s); break;
+      case 'io_wait': G.ioWait(ctx, s); break;
+      case 'wait_time': G.waitTime(ctx, s); break;
+      case 'label': G.label(ctx, s); break;
+      case 'jump': G.jump(ctx, s); break;
+      case 'call': G.call(ctx, s); break;
+      case 'comment': G.comment(ctx, s.text || ''); break;
+      case 'raw': G.raw(ctx, s); break;
+      case 'if': G.ifBlock(ctx, s, run); break;
+      case 'loop': G.loopBlock(ctx, s, run); break;
+      default: gwarn(ctx, '未対応の命令「' + s.kind + '」はコメントにしました'); G.comment(ctx, '未対応: ' + s.kind);
+    }
+  }
+}
+
+// フロー → { fname, text, warnings, extra? }
+function flowToProgram(flow, makerId){
+  const G = GEN[makerId]; if (!G) throw new Error('このメーカーへの書き換えには未対応です：' + makerId);
+  const bad = validateFlow(flow); if (bad) throw new Error(bad);
+  const ctx = newGenCtx();
+  genRunSteps(flow.steps, ctx, G);
+  const r = G.finish(ctx, flow); r.warnings = ctx.warn; return r;
+}
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -898,7 +1100,7 @@ function renderScreen(){
   const p = curProg(), scr = $('#screen');
   if (!p) {
     scr.className = 'empty';
-    scr.innerHTML = '<div id="drop"><div class="welcome-neko"><div class="neko-say show">ようこそにゃ！</div><img src="cat.webp" alt=""></div><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button></div></div>';
+    scr.innerHTML = '<div id="drop"><div class="welcome-neko"><div class="neko-say show">ようこそにゃ！</div><img src="cat.webp" alt=""></div><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button> <button class="btn" id="sample-flow">フローのサンプルを見る</button></div></div>';
     return;
   }
   const fx = curFx();
@@ -992,7 +1194,7 @@ function renderSide(){
   const e = ln && explain(p, ln);
   if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
     (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
-  el.innerHTML = posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+  el.innerHTML = flowCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
 function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); }
@@ -1021,6 +1223,11 @@ function goBack(){
 
 function addProgram(fname, buf){
   const { text, enc } = decodeBytes(buf);
+  if (/^\s*\{/.test(text)) {   // JSON：SequenNyar から書き出した共通の命令列
+    let o = null; try { o = JSON.parse(text); } catch (e) {}
+    if (o && o.format === 'tpn-flow/1') return addFlow(o, fname);
+    if (o && (o.keywords || o.categories || Array.isArray(o))) return toast('これは SequenNyar のメーカー設定です。「メーカー設定」→「SequenNyar のメーカー設定を読み込む」で開いてください。');
+  }
   const nf = nameFileKind(fname);
   if (nf) {   // IONAME.DAT・VARNAME.DAT：プログラムではなく、信号・変数の名前として取り込む
     const map = NAME_PARSERS[nf.type](text), n = Object.keys(map).length;
@@ -1038,6 +1245,37 @@ function addProgram(fname, buf){
   state.cur = same >= 0 ? same : state.progs.length - 1;
   state.sel = 0; state.back = [];
   render();
+}
+
+// ---- フロー（共通の命令列）を、メーカーの形で表示 ----
+const MAKER_NAMES = { fanuc: 'FANUC', yaskawa: '安川', nachi: 'NACHI' };
+function showFlow(flow, makerId, srcName){
+  const r = flowToProgram(flow, makerId), prof = BUILTIN_PROFILES.find((q) => q.id === makerId);
+  const key = (srcName || '') + '|' + (flow.name || '');
+  const make = (fname, text, extra) => { const p = parseProgram(text, fname, prof); p.enc = '（共通の命令列から生成）'; p.flowKey = key; return Object.assign(p, extra || {}); };
+  const hint = flow.source && flow.source.vendorHint;
+  if (hint && hint !== makerId && /"kind":"raw"/.test(JSON.stringify(flow.steps))) r.warnings.push('「そのまま出す1行」は、元のメーカー（' + (MAKER_NAMES[hint] || hint) + '）の書き方のままです');
+  const main = make(r.fname, r.text, { flow, flowSrc: srcName, flowMaker: makerId, warnings: r.warnings });
+  main.name = (flow.name || 'フロー') + '（' + MAKER_NAMES[makerId] + '）';
+  const at = state.progs.findIndex((q) => q.flowKey === key && !q.isPose);
+  state.progs = state.progs.filter((q) => q.flowKey !== key);   // 同じフローの前の表示（ポーズファイルを含む）は入れ替える
+  state.progs.push(main);
+  if (r.extra) state.progs.push(make(r.extra.fname, r.extra.text, { warnings: [] }));
+  state.cur = state.progs.indexOf(main); state.sel = 0; state.back = [];
+  render();
+}
+function addFlow(flow, srcName){
+  const bad = validateFlow(flow); if (bad) return toast(bad);
+  const hint = flow.source && flow.source.vendorHint;
+  showFlow(flow, MAKER_NAMES[hint] ? hint : 'yaskawa', srcName);
+  toast('フロー「' + (flow.name || '') + '」を読み込みました。下書きの文に直して表示しています。');
+}
+function flowCard(p){
+  if (!p.flow) return '';
+  return '<div class="card"><h2>このフローを、どのメーカーの形で見るか</h2><div class="seg" style="margin-top:4px">' +
+    Object.keys(MAKER_NAMES).map((k) => '<button data-fm="' + k + '"' + (p.flowMaker === k ? ' class="on"' : '') + '>' + MAKER_NAMES[k] + '</button>').join('') + '</div>' +
+    '<div class="note">表示用の下書きです。ヘッダの正確さや位置の枠は、実機の空データを雛形にする次の段階で整えます。位置は現場で教示します。</div></div>' +
+    (p.warnings && p.warnings.length ? '<div class="card"><h2>書き換えの注意（' + p.warnings.length + '件）</h2><ul style="margin:4px 0 0 16px;padding:0;font-size:12px;color:var(--text-dim)">' + p.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '');
 }
 
 async function handleFiles(files){ for (const f of files) addProgram(f.name, await f.arrayBuffer()); }
@@ -1190,6 +1428,9 @@ document.addEventListener('click', (e) => {
   const t = e.target;
   if (t.id === 'open') $('#file').click();
   else if (t.id === 'sample') loadSamples();
+  else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
+  else if (t.id === 'flow-open') $('#flow-file').click();
+  else if (t.dataset && t.dataset.fm) { const p = curProg(); if (p && p.flow) showFlow(p.flow, t.dataset.fm, p.flowSrc); }
   else if (t.id === 'pm-open') { pmBack(); $('#pm').showModal(); }
   else if (t.id === 'pm-close') $('#pm').close();
   else if (t.id === 'pm-save') pmSave();
@@ -1209,6 +1450,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('dblclick', (e) => { if (e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
 $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+$('#flow-file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 // メーカー設定のフォーム：入力するたびに pmWork へ書き込む（再描画はしない）
 $('#pm-form').addEventListener('input', (e) => {
   const b = e.target.dataset && e.target.dataset.b; if (!b || !pmWork) return;
@@ -1235,6 +1477,20 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---- サンプル（このアプリ用に作った架空のデータ） ----
+const SAMPLE_FLOW = { format: 'tpn-flow/1', name: 'PICK_DEMO', source: { app: 'sample', vendorHint: 'fanuc' }, steps: [
+  { kind: 'comment', text: '取出しの流れ（サンプル）' },
+  { kind: 'move', motion: 'joint', speed: { value: 100, unit: '%' }, stop: 'fine', note: '待機位置' },
+  { kind: 'io_set', signal: { n: 1 }, state: 'off', note: 'ｸﾞﾘｯﾊﾟ開' },
+  { kind: 'move', motion: 'linear', speed: { value: 500, unit: 'mm/s' }, stop: 'blend', note: '接近' },
+  { kind: 'move', motion: 'linear', speed: { value: 100, unit: 'mm/s' }, stop: 'fine', note: '取出位置' },
+  { kind: 'io_set', signal: { n: 1 }, state: 'on' },
+  { kind: 'io_wait', signal: { n: 12 }, state: 'on', timeoutSec: 3, note: '掴み確認' },
+  { kind: 'wait_time', sec: 0.5 },
+  { kind: 'label', name: 'RETRY' },
+  { kind: 'io_wait', signal: { n: 13 }, state: 'on' },
+  { kind: 'if', cond: 'R[1]=1', then: [{ kind: 'call', program: 'SUB_PICK' }], else: [{ kind: 'jump', to: 'RETRY' }] },
+  { kind: 'move', motion: 'joint', speed: { value: 100, unit: '%' }, stop: 'fine', note: '退避' }
+] };
 function loadSamples(){
   const enc = (s) => new TextEncoder().encode(s).buffer;
   addProgram('SAMPLE_B.LS', enc(`/PROG  SAMPLE_B
