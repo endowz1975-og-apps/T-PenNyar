@@ -977,7 +977,7 @@ GEN.fanuc = {
     this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + t + ']'); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
   finish(ctx, flow, tpl){
-    this.line(ctx, 'ｼｭｳﾘｮｳ');   // 実機のプログラムは、最後が ｼｭｳﾘｮｳ（先頭には何も付けない）
+    if (ctx.tmo.length) this.line(ctx, 'ｼｭｳﾘｮｳ');   // 末尾に ｼｭｳﾘｮｳ は付けない（実機の画面の [End] は仮想の行。実データも7744本中294本だけ）。時間切れの処理を後ろに置くときだけ、そこへ流れ込まないよう入れる
     ctx.tmo.forEach((k) => { this.line(ctx, 'ﾗﾍﾞﾙ[' + k + ':ﾀｲﾑｱｳﾄ]'); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
     const name = asciiName(flow.name, 36, false), n = ctx.out.length; let no = 0;
     const mn = ctx.out.map((o) => { no++; return String(no).padStart(4) + ':' + o.t; });
