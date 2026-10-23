@@ -72,6 +72,7 @@
   .row{display:flex;font:14px/1.6 var(--mono);white-space:pre;padding-right:12px;cursor:default}
   .row .no{flex:none;width:4.4ch;text-align:right;margin:0 8px 0 4px;color:var(--sc-no)}
   .row .st{flex:none;width:5ch;color:var(--c-step)}
+  .endrow{font:700 14px/1.6 var(--mono);white-space:pre;padding:0 12px 0 calc(4.4ch + 12px);color:var(--sc-no);user-select:none}   /* FANUC の [ｼｭｳﾘｮｳ]：表示専用の行 */
   .row.sel{background:var(--sc-sel);color:var(--sc-sel-fg)}
   .row.sel *{color:inherit !important}
   .row.sel .no{color:var(--sc-sel-fg)}
@@ -1684,7 +1685,8 @@ function renderScreen(){
   scr.className = [p.prof.skin || 'plain'].concat(fx.cls).join(' ');
   const unit = fx.speed ? '　V: ' + (p.prof.options.flatMap((o) => o.choices).find((c) => c.speed === fx.speed) || {}).label : '';
   scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' + editBarHtml(p) +
-    '<div id="rows" tabindex="0">' + p.lines.map((ln, i) => rowHtml(p, ln, i, i === state.sel, fx)).join('') + '</div>' +
+    '<div id="rows" tabindex="0">' + p.lines.map((ln, i) => rowHtml(p, ln, i, i === state.sel, fx)).join('') +
+    (p.struct === 'fanuc-ls' ? '<div class="endrow" title="ペンダントが最後に出す表示です（ファイルには書かれていません）">' + (fanucIsJp(p) ? '[ｼｭｳﾘｮｳ]' : '[End]') + '</div>' : '') + '</div>' +
     '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + esc(unit) + '</div>';
   setSel(state.sel, true);
   if (state.lineEdit) { const el = $('#edl-in'); if (el) { el.focus(); el.select(); } } else $('#rows').focus({ preventScroll: true });
