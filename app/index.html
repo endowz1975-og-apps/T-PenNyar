@@ -53,7 +53,9 @@
     --sc-bg:#E8EEF3;--sc-fg:#10161C;--sc-bar:#1B3F8B;--sc-bar-fg:#fff;--sc-sel:#1E5FC0;--sc-sel-fg:#fff;--sc-no:#5A6B7C;
     --c-mv:#0B4FA8;--c-fl:#9B2C8F;--c-io:#0B7A5A;--c-pos:#B25A00;--c-com:#6A7A89;--c-spd:#A0243B;
     --c-do:#B3261E;--c-op:var(--sc-fg);--c-var:#7A3E9D;--c-step:#1B3F8B}
-  #screen.yaskawa{--sc-bg:#F2F2EE;--sc-bar:#2A2A2A;--sc-sel:#0E6B8A;--sc-no:#6B6B66}
+  /* 帯の色：FANUC＝ペンダントの画面に合わせて黒っぽく、安川＝青（ブランドの色の印象に合わせて入れ替え） */
+  #screen.fanuc{--sc-bar:#2A2A2A}
+  #screen.yaskawa{--sc-bg:#F2F2EE;--sc-bar:#1B3F8B;--sc-sel:#0E6B8A;--sc-no:#6B6B66}
   /* NACHI FD：ベージュ地・オリーブの帯・青緑の選択行 */
   #screen.nachi{--sc-bg:#DAD5CB;--sc-fg:#14110C;--sc-bar:#8C8C2E;--sc-sel:#1E8A87;--sc-no:#6B665B;
     --c-mv:#14110C;--c-fl:#1B3FBF;--c-io:#0B6E5A;--c-pos:#8A4B00;--c-com:#5C6B5C;--c-spd:#A0243B;--c-do:#B3261E;--c-var:#6B2F8F}
@@ -975,7 +977,7 @@ GEN.fanuc = {
     this.comment(ctx, 'ﾙｰﾌﾟ条件: ' + (s.cond || '')); this.line(ctx, 'ｼﾞｬﾝﾌﾟ ﾗﾍﾞﾙ[' + t + ']'); gwarn(ctx, 'くり返しの終了条件は自由入力のため、注記のみです');
   },
   finish(ctx, flow, tpl){
-    if (ctx.tmo.length) this.line(ctx, 'ｼｭｳﾘｮｳ');
+    this.line(ctx, 'ｼｭｳﾘｮｳ');   // 実機のプログラムは、最後が ｼｭｳﾘｮｳ（先頭には何も付けない）
     ctx.tmo.forEach((k) => { this.line(ctx, 'ﾗﾍﾞﾙ[' + k + ':ﾀｲﾑｱｳﾄ]'); this.comment(ctx, '(要)ﾀｲﾑｱｳﾄ時の処理'); });
     const name = asciiName(flow.name, 36, false), n = ctx.out.length; let no = 0;
     const mn = ctx.out.map((o) => { no++; return String(no).padStart(4) + ':' + o.t; });
