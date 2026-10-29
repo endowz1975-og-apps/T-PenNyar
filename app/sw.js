@@ -1,5 +1,5 @@
 // T-PenNyar：オフラインで使えるようにする。中身を変えたら VERSION を上げる
-const VERSION = 't-pennyar-v11';
+const VERSION = 't-pennyar-v12';
 const FILES = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'cat.webp', 'LICENSE.txt'];
 
 self.addEventListener('install', (e) => {
