@@ -176,6 +176,32 @@
   .pf input,.pf select,#pal-body textarea{background:#0F1318;border:1px solid var(--border);border-radius:5px;padding:4px 6px;color:var(--text);font:13px var(--sans);min-width:0;width:100%}
   #pal-body textarea{font:13px var(--mono)}
   .pal-act{margin-top:10px}
+  /* ---- 比較 ---- */
+  .btn.on{border-color:var(--accent);color:var(--accent)}
+  .cmp-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center;padding:4px 8px;background:var(--sc-bar);color:var(--sc-bar-fg);font:12px var(--sans)}
+  .cmp-side{display:flex;align-items:center;gap:6px;min-width:0}
+  .cmp-side select{flex:1;min-width:0;background:#0F1318;color:var(--text);border:1px solid var(--border);border-radius:5px;padding:2px 4px;font:12px var(--sans)}
+  .cr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-left:4px solid transparent}
+  .cr>*{min-width:0;border-right:1px solid rgba(0,0,0,.15)}
+  .cr .row{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:6px}
+  .cr .row .tx{min-width:0;flex:1}
+  .cr.chg>.row{background:#FFF0B3}
+  .cr.pos>.row{background:#D9E8FF}
+  .cr.del>.row{background:#FFD6D1}
+  .cr.add>.row{background:#CFF2D6}
+  .cr.chg{border-left-color:#D9A400} .cr.pos{border-left-color:#2F6FD6} .cr.del{border-left-color:#C8352A} .cr.add{border-left-color:#1F9A45}
+  .cr .none{background:repeating-linear-gradient(45deg,rgba(0,0,0,.07) 0 4px,transparent 4px 9px)}
+  .cr mark{background:#FFB300;color:inherit;border-radius:2px}
+  .cr.sel{outline:2px solid var(--sc-fg);outline-offset:-2px}
+  .cr .pm{flex:none;align-self:flex-start;margin-left:6px;font:11px/1.8 var(--sans);color:#1D4E9E;background:#fff;border:1px solid #2F6FD6;border-radius:3px;padding:0 4px}
+  .cmp-gap{padding:1px 12px;font:12px var(--sans);color:var(--sc-no);text-align:center;border-block:1px dashed rgba(0,0,0,.2)}
+  .cmp-empty{padding:30px;text-align:center;font:14px var(--sans)}
+  .cmp-empty .btn{color:var(--text)}
+  .legend{display:flex;flex-direction:column;gap:3px;font-size:13px}
+  .legend i{display:inline-block;width:12px;height:12px;margin-right:6px;border-radius:2px;vertical-align:-1px}
+  table.cmpt{border-collapse:collapse;width:100%;font:12px var(--mono)}
+  table.cmpt th{color:var(--text-dim);font-weight:400;text-align:left;padding:1px 4px 1px 0}
+  table.cmpt td{text-align:right;padding:1px 0 1px 6px;word-break:break-all}
 </style>
 
 <header>
@@ -184,6 +210,8 @@
   <span id="opts"></span>
   <button class="btn" id="flow-open" title="SequenNyar から書き出したフロー（共通の命令列）を、メーカーの形で表示します">フローを開く</button>
   <input type="file" id="flow-file" accept=".json,application/json" hidden>
+  <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
+  <input type="file" id="cmp-file" hidden>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
@@ -875,12 +903,12 @@ function highlight(prog, text, ln){
   return head + spans(rest, h.tokens) + tail;
 }
 
-function rowHtml(prog, ln, i, sel, fx){
+function rowHtml(prog, ln, i, sel, fx, marks){
   const prof = prog.prof, ln0 = prof.lineNo || {};
   const no = String(ln.no).padStart(ln0.pad || 0, '0') + (ln0.suffix || '');
   const st = fx.stepCol ? '<span class="st">' + (ln.step != null ? '[' + String(ln.step).padStart(2, ' ') + ']' : '') + '</span>' : '';
   const ind = ln.indent ? (prof.indent || '  ').repeat(ln.indent) : '';
-  const body = highlight(prog, dispText(prog, ln, fx), ln);
+  const text = dispText(prog, ln, fx), body = marks ? markHtml(highlight(prog, text, ln), marks) : highlight(prog, text, ln);
   return '<div class="row k-' + ln.kind + (ln.rowCls ? ' ' + ln.rowCls : '') + (sel ? ' sel' : '') + '" data-i="' + i + '"><span class="no">' + no + '</span>' + st + '<span class="tx">' + ind + body + '</span></div>';
 }
 
@@ -1646,6 +1674,127 @@ function roundTripOk(p, progs){
   } catch (e) { return false; }
 }
 
+// ---- 比較（2つのプログラムの違いを探す） ----
+// 行の見比べ用の文字。空白の数と行末の ; は無視。安川の位置番号（C00001 など）は、行を挿入すると振り直されるので無視して、位置は値で比べる
+function cmpKey(prog, ln){
+  let t = ln.text;
+  if (prog.struct === 'yaskawa-jbi') t = t.replace(/(?<![A-Z])(C|BC|EC)\d{5}\b/g, '$1#');
+  return t.replace(/\s*;\s*$/, '').replace(/\s+/g, ' ').trim();
+}
+// その行が使う位置データを [{label, items:[[項目名, 値]]}] にする。ファイル内に位置がない形式（NACHI）は空
+function cmpPos(prog, ln){
+  const out = [];
+  for (const k of ln.posRefs || []) {
+    const q = prog.pos && prog.pos[k];
+    if (prog.struct === 'fanuc-ls') {
+      if (!q) continue;
+      const items = [];
+      for (const g of q.groups) {
+        const h = q.groups.length > 1 ? 'GP' + g.gp + ' ' : '';
+        items.push([h + 'UF', g.uf], [h + 'UT', g.ut], [h + 'CONFIG', g.cfg]);
+        if (g.uninit) items.push([h + '教示', '未教示']);
+        for (const v of g.vals) items.push([h + v[0], v[1]]);
+      }
+      out.push({ label: 'P[' + q.idx + ']', items });
+    } else if (prog.struct === 'yaskawa-jbi') {
+      const m = k.match(/^([A-Z]+)(\d+)$/), pre = m ? m[1] : k, label = pre + String(m ? m[2] : '').padStart(pre === 'P' || pre === 'BP' ? 3 : 5, '0');
+      if (!q) { if (k === 'C' + PL_UNDEF) out.push({ label: '追加した移動', items: [['教示', '未教示']] }); continue; }
+      const ax = q.prefix === 'C' ? ['S', 'L', 'U', 'R', 'B', 'T'] : [];
+      out.push({ label, items: q.vals.map((v, i) => [ax[i] || String(i + 1), v]).concat([['ツール', q.tool], ['ユーザ座標', q.user == null ? '' : q.user], ['種類', q.type]]) });
+    }
+  }
+  return out;
+}
+const cmpSame = (a, b) => String(a) === String(b) || (String(a).trim() !== '' && String(b).trim() !== '' && Number(a) === Number(b));
+function cmpPosDiff(pa, pb){
+  const out = [];
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const a = pa[i], b = pb[i], ma = new Map(a ? a.items : []), mb = new Map(b ? b.items : []);
+    const names = [...new Set([...ma.keys(), ...mb.keys()])];
+    const diffs = names.filter((n) => !(ma.has(n) && mb.has(n) && cmpSame(ma.get(n), mb.get(n)))).map((n) => [n, ma.has(n) ? ma.get(n) : '', mb.has(n) ? mb.get(n) : '']);
+    if (diffs.length) out.push({ a: a ? a.label : '', b: b ? b.label : '', diffs });
+  }
+  return out;
+}
+function cmpSim(x, y){
+  if (x === y) return 1;
+  const grams = (s) => { const m = new Map(); for (let i = 0; i < s.length - 1; i++) { const g = s.slice(i, i + 2); m.set(g, (m.get(g) || 0) + 1); } return m; };
+  const a = grams(x), b = grams(y); let hit = 0;
+  for (const [g, n] of a) hit += Math.min(n, b.get(g) || 0);
+  const total = Math.max(0, x.length - 1) + Math.max(0, y.length - 1);
+  return total ? (2 * hit) / total : 0;
+}
+// 重み付きの対応づけ：score(i,j)>0 の組を、順番を崩さずに合計が最大になるように選ぶ
+function cmpAlign(n, m, score){
+  if (!n || !m || n * m > 30e6) return [];
+  const w = m + 1, dp = new Float64Array((n + 1) * w), sc = (i, j) => score(i, j);
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) {
+    const s = sc(i, j);
+    dp[i * w + j] = Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1], s > 0 ? dp[(i + 1) * w + j + 1] + s : 0);
+  }
+  const pairs = [];
+  for (let i = 0, j = 0; i < n && j < m;) {
+    const s = sc(i, j);
+    if (s > 0 && dp[i * w + j] === dp[(i + 1) * w + j + 1] + s) { pairs.push([i, j]); i++; j++; }
+    else if (dp[(i + 1) * w + j] >= dp[i * w + j + 1]) i++;
+    else j++;
+  }
+  return pairs;
+}
+// 戻り値：{ rows:[{t:'same'|'pos'|'chg'|'del'|'add', a, b, pos}], count:{chg,del,add,pos} }（a・b は行の番号。無い側は null）
+function diffPrograms(A, B){
+  const info = (p) => p.lines.map((ln) => { const pos = cmpPos(p, ln); return { key: cmpKey(p, ln), pos, sig: pos.map((q) => q.items.map((x) => x[0] + '=' + x[1]).join(',')).join('|') }; });
+  const x = info(A), y = info(B), rows = [];
+  const exact = (i, j) => x[i].key === y[j].key && x[i].sig === y[j].sig;
+  let head = 0; while (head < x.length && head < y.length && exact(head, head)) head++;
+  let tail = 0; while (tail < x.length - head && tail < y.length - head && exact(x.length - 1 - tail, y.length - 1 - tail)) tail++;
+  const n = x.length - head - tail, m = y.length - head - tail;
+  const pairRow = (i, j) => { const pos = cmpPosDiff(x[i].pos, y[j].pos); rows.push({ t: x[i].key !== y[j].key ? 'chg' : pos.length ? 'pos' : 'same', a: i, b: j, pos }); };
+  const word = (k) => k.split(/[\s=\[(]/)[0];
+  // 一致しなかった区間：似ている行どうしは「変更」として横に並べ、残りは削除・追加
+  const hunk = (i0, i1, j0, j1) => {
+    const pairs = cmpAlign(i1 - i0, j1 - j0, (i, j) => { const a = x[i0 + i], b = y[j0 + j], s = cmpSim(a.key, b.key) + (a.sig && a.sig === b.sig ? 0.3 : 0) + (word(a.key) === word(b.key) ? 0.1 : 0); return s >= 0.4 ? s : 0; });
+    let i = i0, j = j0;
+    for (const [pi, pj] of pairs.concat([[i1 - i0, j1 - j0]])) {
+      while (i < i0 + pi) rows.push({ t: 'del', a: i++, b: null, pos: [] });
+      while (j < j0 + pj) rows.push({ t: 'add', a: null, b: j++, pos: [] });
+      if (i < i1 && j < j1) pairRow(i++, j++);
+    }
+  };
+  for (let i = 0; i < head; i++) pairRow(i, i);
+  const main = cmpAlign(n, m, (i, j) => (x[head + i].key !== y[head + j].key ? 0 : x[head + i].sig === y[head + j].sig ? 2 : 1));
+  let i = head, j = head;
+  for (const [pi, pj] of main) { hunk(i, head + pi, j, head + pj); pairRow(head + pi, head + pj); i = head + pi + 1; j = head + pj + 1; }
+  hunk(i, head + n, j, head + m);
+  for (let k = 0; k < tail; k++) pairRow(head + n + k, head + m + k);
+  const count = { chg: 0, del: 0, add: 0, pos: 0 };
+  for (const r of rows) if (r.t !== 'same') count[r.t]++;
+  return { rows, count };
+}
+// 変更した行の中で、違っている部分の範囲 [開始, 終了] を左右それぞれ返す
+function cmpRanges(a, b){
+  const tok = (s) => s.match(/[A-Za-z_]+|[ｦ-ﾟ]+|\d+(?:\.\d+)?|\s+|[^]/g) || [];
+  const x = tok(a), y = tok(b), pairs = cmpAlign(x.length, y.length, (i, j) => (x[i] === y[j] ? x[i].length : 0));
+  const ranges = (t, used) => {
+    const out = [], all = t.join(''); let at = 0;
+    t.forEach((s, i) => { if (!used.has(i) && s.trim() !== '') { const last = out[out.length - 1]; if (last && all.slice(last[1], at).trim() === '') last[1] = at + s.length; else out.push([at, at + s.length]); } at += s.length; });
+    return out;
+  };
+  return [ranges(x, new Set(pairs.map((p) => p[0]))), ranges(y, new Set(pairs.map((p) => p[1])))];
+}
+// 色分け済みの HTML に、文字の位置を指定して <mark> を重ねる
+function markHtml(html, ranges){
+  if (!ranges || !ranges.length) return html;
+  let at = 0, open = false, out = '';
+  for (const part of html.match(/<[^>]*>|&[a-z]+;|[^]/g) || []) {
+    if (part.length > 1 && part[0] === '<') { if (open) { out += '</mark>'; open = false; } out += part; continue; }
+    const now = ranges.some((r) => at >= r[0] && at < r[1]);
+    if (now && !open) out += '<mark>';
+    if (!now && open) out += '</mark>';
+    open = now; out += part; at++;
+  }
+  return out + (open ? '</mark>' : '');
+}
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -1664,7 +1813,7 @@ function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add
 function renderTabs(){
   $('#tabs').innerHTML = state.progs.map((p, i) =>
     '<div class="tab' + (i === state.cur ? ' on' : '') + '" data-i="' + i + '"><span class="mk">' + esc(p.prof.badge || p.prof.name) + '</span>' +
-    esc(p.name || p.fname) + (isDirty(p) ? '<span class="dot" title="編集あり">●</span>' : '') + '<span class="x" data-x="' + i + '">×</span></div>').join('');
+    esc(p.name || p.fname) + (p.dup ? '（' + p.dup + '）' : '') + (isDirty(p) ? '<span class="dot" title="編集あり">●</span>' : '') + '<span class="x" data-x="' + i + '">×</span></div>').join('');
 }
 
 function renderOpts(){
@@ -1676,6 +1825,8 @@ function renderOpts(){
 
 function renderScreen(){
   const p = curProg(), scr = $('#screen');
+  $('#cmp-open').classList.toggle('on', !!state.cmp);
+  if (state.cmp) return renderCompare();
   if (!p) {
     scr.className = 'empty';
     scr.innerHTML = '<div id="drop"><div class="welcome-neko"><div class="neko-say show">ようこそにゃ！</div><img src="cat.webp" alt=""></div><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button> <button class="btn" id="sample-flow">フローのサンプルを見る</button></div></div>';
@@ -1753,6 +1904,7 @@ function fanucPosCard(p, key){
 
 function renderSide(){
   const p = curProg(), el = $('#side');
+  if (state.cmp) return renderCmpSide();
   if (!p) { el.innerHTML = ''; return; }
   const ln = p.lines[state.sel];
   const info = [['メーカー', p.prof.name], ['ファイル', p.fname], ['名前', p.name]];
@@ -1801,7 +1953,7 @@ function goBack(){
   if (b.cur !== state.cur) { state.cur = b.cur; state.sel = b.sel; render(); } else setSel(b.sel, true);
 }
 
-function addProgram(fname, buf){
+function addProgram(fname, buf, keep){
   const { text, enc } = decodeBytes(buf);
   if (/^\s*\{/.test(text)) {   // JSON：SequenNyar から書き出した共通の命令列
     let o = null; try { o = JSON.parse(text); } catch (e) {}
@@ -1818,14 +1970,18 @@ function addProgram(fname, buf){
   }
   const prof = detectProfile(text, fname);
   if (!prof) return toast(/\.tp$/i.test(fname) ? '.TP（バイナリ）は読めません。ASCII保存の .LS を使ってください。' : 'どのメーカーの形式か判定できません：' + fname + '（「メーカー設定」で定義を追加できます）');
-  const same = state.progs.findIndex((q) => q.fname === fname);
+  const same = state.progs.findIndex((q) => q.fname === fname && (!keep || q.srcText === text));
+  const twins = state.progs.filter((q) => q.fname === fname).length;
+  if (keep && same >= 0) { state.cur = same; return state.progs[same]; }   // 中身まで同じものは、開いてあるものを使う
   if (same >= 0 && isDirty(state.progs[same]) && !confirm('「' + fname + '」は編集中です。読み込み直すと、編集した内容は失われます。読み込み直しますか？')) return;
   const p = parseProgram(text, fname, prof);
+  if (keep && twins) p.dup = twins + 1; else if (same >= 0) p.dup = state.progs[same].dup;
   p.enc = enc; p.srcText = text; p.encoding = enc; p.eol = /\r\n/.test(text) ? '\r\n' : '\n';
   if (same >= 0) state.progs[same] = p; else state.progs.push(p);
   state.cur = same >= 0 ? same : state.progs.length - 1;
   state.sel = 0; state.back = [];
   render();
+  return p;
 }
 
 // ---- フロー（共通の命令列）を、メーカーの形で表示 ----
@@ -2035,7 +2191,9 @@ function pmSave(){
 
 document.addEventListener('click', (e) => {
   const t = e.target;
-  if (t.id === 'open') $('#file').click();
+  if (t.id === 'cmp-open') toggleCompare();
+  else if (state.cmp && cmpClick(t)) return;
+  else if (t.id === 'open') { state.cmp = null; renderScreen(); renderSide(); $('#file').click(); }
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
@@ -2064,13 +2222,13 @@ document.addEventListener('click', (e) => {
   else if (t.dataset && t.dataset.x != null) {
     const i = +t.dataset.x;
     if (isDirty(state.progs[i]) && !confirm('「' + state.progs[i].fname + '」は編集中です。閉じると、編集した内容は失われます（書き出していない場合）。閉じますか？')) return;
-    state.progs.splice(i, 1); state.back = [];
+    state.cmp = null; state.progs.splice(i, 1); state.back = [];
     state.cur = Math.min(state.cur, state.progs.length - 1); if (i < state.cur) state.cur--; state.sel = 0; render(); e.stopPropagation();
-  } else if (t.closest('.tab')) { state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
+  } else if (t.closest('.tab')) { state.cmp = null; state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
   else if (t.closest('.seg[data-opt] button')) { state.opts[t.closest('.seg').dataset.opt] = t.dataset.v; saveOpts(); renderOpts(); renderScreen(); }
   else if (t.closest('.row')) { setSel(+t.closest('.row').dataset.i); const r = $('#rows'); if (r) r.focus({ preventScroll: true }); }
 });
-document.addEventListener('dblclick', (e) => { if (e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
+document.addEventListener('dblclick', (e) => { if (!state.cmp && e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
 $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 $('#flow-file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 // メーカー設定のフォーム：入力するたびに pmWork へ書き込む（再描画はしない）
@@ -2087,9 +2245,10 @@ $('#pm-file').addEventListener('change', async (e) => { const f = e.target.files
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
-window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files); });
+window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (!e.dataTransfer.files.length) return; if (state.cmp) { const r = $('#screen').getBoundingClientRect(); cmpLoad(e.dataTransfer.files, e.clientX < r.left + r.width / 2 ? 'a' : 'b'); } else handleFiles(e.dataTransfer.files); });
 
 window.addEventListener('keydown', (e) => {
+  if (state.cmp) return cmpKeys(e);
   if (!curProg() || (e.target.closest && e.target.closest('select,input,textarea,dialog'))) return;
   if (EDITABLE(curProg())) {
     const mod = e.ctrlKey || e.metaKey;
@@ -2301,6 +2460,135 @@ function editCard(p){
 })();
 
 // ---- サンプル（このアプリ用に作った架空のデータ） ----
+// ============ 比較の画面 ============
+const cmpLabel = (p) => (p.prof.badge || p.prof.name) + '　' + (p.fname || p.name) + (p.dup ? '（' + p.dup + '）' : '') + (p.before ? '（編集前）' : isDirty(p) ? '（編集中）' : '');
+function cmpBefore(p){   // 編集中のプログラムの、編集前の内容
+  if (!isDirty(p) || !p.srcText) return null;
+  const q = parseProgram(p.srcText, p.fname, p.prof); q.before = true; q.enc = p.enc; q.srcText = p.srcText; q.dup = p.dup; return q;
+}
+function toggleCompare(){
+  if (state.cmp) { state.cmp = null; return render(); }
+  const a = curProg(); if (!a) return toast('先に、比べたいファイルを開いてください。');
+  const others = state.progs.filter((p) => p !== a && p.struct === a.struct && !p.isPose === !a.isPose);
+  const mate = others.find((p) => p.fname === a.fname) || others.find((p) => p.name && p.name === a.name);
+  const before = cmpBefore(a);
+  state.cmp = before ? { a: before, b: a, sel: -1, only: false } : { a, b: mate || (others.length === 1 ? others[0] : null), sel: -1, only: false };
+  togglePal(false); state.lineEdit = false; render();
+}
+async function cmpLoad(files, side){
+  const c = state.cmp, list = [...files]; if (!c || !list.length) return;
+  const got = [];
+  state.cmp = null;
+  for (const f of list) { const p = addProgram(f.name, await f.arrayBuffer(), true); if (p && p.lines) got.push(p); }
+  state.cmp = c;
+  if (got.length >= 2) { c.a = got[0]; c.b = got[1]; } else if (got.length) c[side] = got[0];
+  if (got.length) c.sel = -1;
+  state.cur = Math.max(0, state.progs.indexOf(c.a)); render();
+}
+function renderCompare(){
+  const c = state.cmp, scr = $('#screen'), A = c.a, B = c.b, fx = activeFx(A.prof, state.opts); fx.nameMap = state.names;
+  const old = $('#screen .cmp'), top = old ? old.scrollTop : 0;
+  scr.className = [A.prof.skin || 'plain'].concat(fx.cls).join(' ');
+  const select = (side) => {
+    const cur = c[side], list = state.progs.slice();
+    for (const p of [c.a, c.b]) if (p && !list.includes(p)) list.push(p);
+    c['list_' + side] = list;
+    return '<div class="cmp-side"><span>' + (side === 'a' ? '左' : '右') + '</span><select data-cmpsel="' + side + '">' + (cur ? '' : '<option value="-1" selected>— 相手を選ぶ —</option>') +
+      list.map((p, i) => '<option value="' + i + '"' + (p === cur ? ' selected' : '') + '>' + esc(cmpLabel(p)) + '</option>').join('') + '</select><button class="tb-b" data-cmp="open-' + side + '">開く…</button></div>';
+  };
+  c.diff = B ? diffPrograms(A, B) : null;
+  const rows = c.diff ? c.diff.rows : [], hits = rows.map((r, i) => (r.t === 'same' ? -1 : i)).filter((i) => i >= 0);
+  const fresh = c.sel < 0 || c.sel >= rows.length;
+  if (fresh) c.sel = hits.length ? hits[0] : 0;
+  const b = (a, t, tip, dis) => '<button class="tb-b" data-cmp="' + a + '" title="' + escA(tip) + '"' + (dis ? ' disabled' : '') + '>' + t + '</button>';
+  let body = '';
+  if (!B) body = '<div class="cmp-empty">比べる相手を、右上の一覧から選ぶか、<br>ここ（右半分）にファイルをドロップしてください。<br>同じ名前のファイル（バックアップの前後など）も、別々に開けます。<br><br><button class="btn" data-cmp="open-b">相手のファイルを開く</button></div>';
+  else {
+    const near = (i) => !c.only || rows.slice(Math.max(0, i - 2), i + 3).some((r) => r.t !== 'same');
+    let skipped = 0;
+    const gap = () => { if (skipped) body += '<div class="cmp-gap">… 同じ行 ' + skipped + ' 行 …</div>'; skipped = 0; };
+    rows.forEach((r, i) => {
+      if (!near(i)) { skipped++; return; }
+      gap();
+      const la = r.a == null ? null : A.lines[r.a], lb = r.b == null ? null : B.lines[r.b];
+      const marks = r.t === 'chg' && la && lb ? cmpRanges(dispText(A, la, fx), dispText(B, lb, fx)) : [null, null];
+      const cell = (p, ln, k, mk) => {
+        if (!ln) return '<div class="none"></div>';
+        const h = rowHtml(p, ln, k, false, fx, mk);
+        return r.pos.length ? h.replace(/<\/div>$/,'<span class="pm" title="位置データが違います">位置</span></div>') : h;
+      };
+      body += '<div class="cr ' + r.t + (i === c.sel ? ' sel' : '') + '" data-r="' + i + '">' + cell(A, la, r.a, marks[0]) + cell(B, lb, r.b, marks[1]) + '</div>';
+    });
+    gap();
+  }
+  scr.innerHTML = '<div class="cmp-head">' + select('a') + b('swap', '⇄', '左右を入れ替え', !B) + select('b') + '</div>' +
+    '<div class="tb">' + b('prev', '▲ 前の違い', 'Shift+F8 / P', !hits.length) + b('next', '▼ 次の違い', 'F8 / N', !hits.length) +
+    b('only', c.only ? '全部の行を表示' : '違う所だけ表示', '違いの前後2行だけにします', !B) + '<span class="sp"></span>' +
+    (B ? '<span class="dirty">' + (hits.length ? '違い ' + hits.length + ' 行' : '行と位置データの違いはありません') + '</span>' : '') + b('close', '比較を終わる', 'Esc') + '</div>' +
+    '<div id="rows" class="cmp" tabindex="0">' + body + '</div>' +
+    '<div class="hint">↑↓：行を移動　F8 / N：次の違い　Shift+F8 / P：前の違い　Esc：比較を終わる（比較中は編集できません）</div>';
+  const box = $('#rows'); box.scrollTop = top;
+  cmpSelect(c.sel, fresh);
+  box.focus({ preventScroll: true });
+}
+function cmpSelect(i, scroll){
+  const c = state.cmp, box = $('#screen .cmp'); if (!c || !box) return;
+  const el = box.querySelector('.cr[data-r="' + i + '"]');
+  const old = box.querySelector('.cr.sel'); if (old) old.classList.remove('sel');
+  if (el) { c.sel = i; el.classList.add('sel'); if (scroll) { const t = el.getBoundingClientRect().top - box.getBoundingClientRect().top; if (t < 40 || t > box.clientHeight - 60) box.scrollTop += t - box.clientHeight / 3; } }
+  renderCmpSide();
+}
+function cmpMove(dir, onlyDiff){
+  const c = state.cmp, box = $('#screen .cmp'); if (!box || !c.diff) return;
+  const list = [...box.querySelectorAll('.cr')].map((el) => +el.dataset.r).filter((i) => !onlyDiff || c.diff.rows[i].t !== 'same');
+  const next = dir > 0 ? list.find((i) => i > c.sel) : list.filter((i) => i < c.sel).pop();
+  if (next != null) cmpSelect(next, true); else if (onlyDiff) toast(dir > 0 ? 'これより後に違いはありません' : 'これより前に違いはありません');
+}
+function cmpClick(t){
+  const c = state.cmp, act = t.dataset && t.dataset.cmp;
+  if (act === 'prev') cmpMove(-1, true);
+  else if (act === 'next') cmpMove(1, true);
+  else if (act === 'only') { c.only = !c.only; renderCompare(); cmpSelect(c.sel, true); }
+  else if (act === 'swap') { [c.a, c.b] = [c.b, c.a]; c.sel = -1; state.cur = Math.max(0, state.progs.indexOf(c.a)); render(); }
+  else if (act === 'close') toggleCompare();
+  else if (act === 'open-a' || act === 'open-b') { const f = $('#cmp-file'); f.dataset.side = act.slice(-1); f.click(); }
+  else if (t.closest('.cr')) { cmpSelect(+t.closest('.cr').dataset.r); const r = $('#screen .cmp'); if (r) r.focus({ preventScroll: true }); }
+  else return false;
+  return true;
+}
+function cmpKeys(e){
+  if (e.target.closest && e.target.closest('select,input,textarea,dialog')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  const f = k === 'F8' ? () => cmpMove(e.shiftKey ? -1 : 1, true) : k === 'n' || k === 'N' ? () => cmpMove(1, true) : k === 'p' || k === 'P' ? () => cmpMove(-1, true)
+    : k === 'ArrowDown' ? () => cmpMove(1) : k === 'ArrowUp' ? () => cmpMove(-1) : k === 'Escape' ? toggleCompare : null;
+  if (f) { e.preventDefault(); f(); }
+}
+function renderCmpSide(){
+  const c = state.cmp, el = $('#side'), d = c.diff;
+  if (!d) { el.innerHTML = '<div class="card"><h2>比較</h2><div class="note">左右にプログラムを指定すると、違いがここに出ます。</div></div>'; return; }
+  const A = c.a, B = c.b, r = d.rows[c.sel];
+  const sw = (col, text) => '<span><i style="background:' + col + '"></i>' + text + '</span>';
+  let h = '<div class="card"><h2>違いのまとめ</h2><div class="legend">' + sw('#FFF0B3', '変更　' + d.count.chg + ' 行') + sw('#D9E8FF', '位置データだけ違う　' + d.count.pos + ' 行') + sw('#FFD6D1', '左だけ（削除）　' + d.count.del + ' 行') + sw('#CFF2D6', '右だけ（追加）　' + d.count.add + ' 行') + '</div>';
+  if (A.struct !== B.struct) h += '<div class="note warn">左右でファイルの形式が違います。ほとんどの行が違いになります。</div>';
+  if (A.struct === 'plain' && !A.isPose) h += '<div class="note">この形式は位置が別ファイルです。位置の違いは、ポーズファイル同士を比較してください。</div>';
+  for (const [k, lab] of [['name', '名前'], ['comment', 'コメント'], ['date', '保存日時']]) if ((A[k] || '') !== (B[k] || '')) h += '<div class="note">' + lab + '：' + esc(A[k] || '（なし）') + ' → ' + esc(B[k] || '（なし）') + '</div>';
+  h += '</div>';
+  if (r && r.pos.length) h += r.pos.map((q) => '<div class="card"><h2>位置データの違い　' + esc(q.a || '（なし）') + (q.a === q.b ? '' : ' → ' + esc(q.b || '（なし）')) + '</h2><table class="cmpt"><tr><th></th><td>左</td><td>右</td><td>差</td></tr>' +
+    q.diffs.map((x) => {
+      const num = String(x[1]).trim() !== '' && String(x[2]).trim() !== '' && !isNaN(+x[1]) && !isNaN(+x[2]), delta = num ? +((+x[2]) - (+x[1])).toFixed(3) : '';
+      return '<tr><th>' + esc(String(x[0])) + '</th><td>' + esc(String(x[1])) + '</td><td>' + esc(String(x[2])) + '</td><td>' + (num && delta > 0 ? '+' : '') + delta + '</td></tr>';
+    }).join('') + '</table></div>').join('');
+  else if (r && r.t === 'same' && A.struct !== 'plain' && (A.lines[r.a].posRefs || []).length) h += '<div class="card"><h2>位置データ</h2><div class="note">この行の位置データは同じです。</div></div>';
+  el.innerHTML = h;
+}
+document.addEventListener('change', (e) => {
+  const side = e.target.dataset && e.target.dataset.cmpsel; if (!side || !state.cmp) return;
+  const p = state.cmp['list_' + side][+e.target.value]; if (!p) return;
+  state.cmp[side] = p; state.cmp.sel = -1; state.cur = Math.max(0, state.progs.indexOf(state.cmp.a)); render();
+});
+$('#cmp-file').addEventListener('change', (e) => { const files = [...e.target.files], side = e.target.dataset.side; e.target.value = ''; cmpLoad(files, side); });
+
 const SAMPLE_FLOW = { format: 'tpn-flow/1', name: 'PICK_DEMO', source: { app: 'sample', vendorHint: 'fanuc' }, steps: [
   { kind: 'comment', text: '取出しの流れ（サンプル）' },
   { kind: 'move', motion: 'joint', speed: { value: 100, unit: '%' }, stop: 'fine', note: '待機位置' },
