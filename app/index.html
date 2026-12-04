@@ -202,6 +202,24 @@
   table.cmpt{border-collapse:collapse;width:100%;font:12px var(--mono)}
   table.cmpt th{color:var(--text-dim);font-weight:400;text-align:left;padding:1px 4px 1px 0}
   table.cmpt td{text-align:right;padding:1px 0 1px 6px;word-break:break-all}
+  /* ---- 実行 ---- */
+  .row.bp{box-shadow:inset 6px 0 0 #D62828}
+  .row.inr:not(.sel){background:rgba(30,95,192,.16)}
+  .ann{margin-left:18px;color:#0B6E5A;font:12px/1.6 var(--sans);white-space:nowrap}
+  .rsetup{display:flex;flex-wrap:wrap;gap:10px 28px;align-items:flex-start;padding:10px 12px;background:var(--surface-2);border-bottom:1px solid var(--border);font:13px var(--sans);color:var(--text)}
+  .rsetup>div{display:flex;flex-direction:column;gap:5px;max-width:460px}
+  .rsetup label{display:flex;gap:6px;align-items:center;cursor:pointer}
+  .rsetup .sv{width:64px}
+  .rs-go{flex-direction:row !important;gap:8px !important;align-self:center}
+  .sgrid{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 8px;align-items:center;font:12px var(--mono)}
+  .sgrid .sn{color:var(--text)} .sgrid .nm{color:var(--text-dim);font:12px var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sg{min-width:46px;background:var(--surface-3);color:var(--text-dim);border:1px solid var(--border);border-radius:4px;padding:1px 6px;cursor:pointer;font:600 12px var(--mono)}
+  .sg.on{background:#2E9E5B;border-color:#2E9E5B;color:#fff}
+  .sv{width:84px;background:#0F1318;border:1px solid var(--border);border-radius:4px;padding:1px 4px;color:var(--text);font:12px var(--mono);text-align:right}
+  .rlog{display:flex;flex-direction:column;gap:1px;font:12px/1.5 var(--mono);max-height:300px;overflow:auto}
+  .rlog i{font-style:normal;color:var(--text-faint);margin-right:8px}
+  .rlog small{color:var(--text-faint);margin-left:8px;font-family:var(--sans)}
+  .rl-io{color:#F0A93A} .rl-reg{color:#7FB6FF} .rl-move{color:#C8A2F0} .rl-jump,.rl-call{color:#5BC38A} .rl-wait{color:#F0A93A;font-weight:700} .rl-warn{color:#FFB070} .rl-err{color:#FF8B7A;font-weight:700} .rl-msg{color:#fff} .rl-cond,.rl-sys{color:var(--text-dim)} .rl-end{color:#fff;font-weight:700}
 </style>
 
 <header>
@@ -210,6 +228,7 @@
   <span id="opts"></span>
   <button class="btn" id="flow-open" title="SequenNyar から書き出したフロー（共通の命令列）を、メーカーの形で表示します">フローを開く</button>
   <input type="file" id="flow-file" accept=".json,application/json" hidden>
+  <button class="btn" id="run-open" title="FANUC・安川のプログラムを1行ずつ実行して、信号・レジスタ・変数の変化を見ます（動きは再現しません）">実行</button>
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
   <input type="file" id="cmp-file" hidden>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
@@ -1795,6 +1814,695 @@ function markHtml(html, ranges){
   }
   return out + (open ? '</mark>' : '');
 }
+// ---- 実行（FANUC のプログラムを1行ずつ動かし、信号・レジスタの変化を見る） ----
+// 動きは再現しません（通った位置を記録するだけ）。時間は待たずに、経過時間だけ足します。対応しない命令は、飛ばして警告に出します。
+const FX_JP = [['ｷｮｳｾｲｼｭｳﾘｮｳ', 'ABORT'], ['ｲﾁｼﾞﾃｲｼ', 'PAUSE'], ['ｼｭｳﾘｮｳ', 'END'], ['ｼﾞｬﾝﾌﾟ', 'JMP'], ['ｼﾞｶﾝｷﾞﾚ', 'TIMEOUT'], ['ｵｰﾊﾞﾗｲﾄﾞ', 'OVERRIDE'],
+  ['ﾂｰﾙｻﾞﾋｮｳﾊﾞﾝｺﾞｳ', 'UTOOL_NUM'], ['ﾕｰｻﾞｻﾞﾋｮｳﾊﾞﾝｺﾞｳ', 'UFRAME_NUM'], ['ﾕｰｻﾞｱﾗｰﾑ', 'UALM'], ['ﾁｮｯｺｳｲﾁ', 'LPOS'], ['ｶｸｼﾞｸｲﾁ', 'JPOS'],
+  ['ｲﾁﾚｼﾞ', 'PR'], ['ｲﾁｷﾞﾒ', 'FINE'], ['ｽｷｯﾌﾟ ｼﾞｮｳｹﾝ', 'SKIP CONDITION'], ['ｽｷｯﾌﾟ', 'SKIP'], ['ﾅﾒﾗｶ', 'CNT'], ['ｶｸｼﾞｸ', 'J'], ['ﾁｮｸｾﾝ', 'L'], ['ｴﾝｺ', 'C'],
+  ['ﾗﾍﾞﾙ', 'LBL'], ['ﾏﾀﾊ', 'OR'], ['ｶﾂ', 'AND'], ['ﾊﾟﾙｽ', 'PULSE'], ['ｾﾝﾀｸ', 'SELECT'], ['ﾚｼﾞ', 'R'], ['ﾓｼ', 'IF'], ['ﾀｲｷ', 'WAIT'], ['ｵﾝ', 'ON'], ['ｵﾌ', 'OFF'], ['ｲﾁ', 'P'], ['ﾋｷｽｳ', 'AR']];
+const FX_JP_RE = new RegExp('(?<![ｦ-ﾟ])(?:' + FX_JP.map((x) => x[0]).sort((a, b) => b.length - a.length).map(reEsc).join('|') + ')(?![ｦ-ﾟ])', 'g');
+const FX_JP_MAP = new Map(FX_JP);
+const FX_IO = ['DI', 'DO', 'RI', 'RO', 'GI', 'GO', 'AI', 'AO', 'SI', 'SO', 'UI', 'UO', 'WI', 'WO', 'F', 'M'];
+const FX_BOOL = ['DI', 'DO', 'RI', 'RO', 'SI', 'SO', 'UI', 'UO', 'WI', 'WO', 'F', 'M'];
+const FX_OUT = ['DO', 'RO', 'GO', 'AO', 'SO', 'UO', 'WO', 'F', 'M'];
+const FX_FN = { TRUNC: Math.trunc, ROUND: (x) => Math.round(x), SQRT: Math.sqrt, ABS: Math.abs, LN: Math.log, EXP: Math.exp,
+  SIN: (x) => Math.sin(x * Math.PI / 180), COS: (x) => Math.cos(x * Math.PI / 180), TAN: (x) => Math.tan(x * Math.PI / 180),
+  ASIN: (x) => Math.asin(x) * 180 / Math.PI, ACOS: (x) => Math.acos(x) * 180 / Math.PI, ATAN: (x) => Math.atan(x) * 180 / Math.PI };
+const fxUnsup = (why) => ({ unsup: why });
+const fxErr = (why) => ({ err: why });
+
+// 命令の言葉を英語に直し、[ ] の中の名前（DI[2:名前]）を取り除く。CALL の呼び先の名前はそのまま取っておく
+function fxCanon(text){
+  const calls = [];
+  let s = String(text).trim().replace(/;\s*$/, '');
+  s = s.replace(/(?<![ｦ-ﾟA-Za-z_])(?:ﾖﾋﾞﾀﾞｼ|CALL)\s+([^\s,;(]+)(\([^)]*\))?/g, (m, name, args) => { calls.push({ name, args: args ? args.slice(1, -1) : '' }); return 'CALL \u0001' + (calls.length - 1) + '\u0002'; });
+  for (let k = 0; k < 3; k++) s = s.replace(/(\[\s*\d+(?:\s*,\s*\d+)*)\s*:[^\[\]]*\]/g, '$1]');
+  s = s.replace(FX_JP_RE, (m) => FX_JP_MAP.get(m));
+  return { s: s.replace(/\s+/g, ' ').trim(), calls };
+}
+function fxTokens(s){
+  const out = [], re = /\s*(?:(\d*\.?\d+(?:[eE][+-]?\d+)?)|(<>|<=|>=|[=<>+\-*\/(),\[\]!])|([A-Za-z_$][A-Za-z_0-9$.]*))/y;
+  let pos = 0;
+  while (pos < s.length) {
+    if (/^\s*$/.test(s.slice(pos))) break;
+    re.lastIndex = pos; const m = re.exec(s);
+    if (!m) throw fxUnsup('読めない文字：' + s.slice(pos, pos + 8));
+    pos = re.lastIndex;
+    out.push(m[1] != null ? { n: +m[1] } : m[2] != null ? { o: m[2] } : { w: m[3] });
+  }
+  return out;
+}
+// 式の読み取り（演算の優先順位つき）
+function fxExpr(s){
+  const T = fxTokens(s); let i = 0;
+  const isO = (o) => T[i] && T[i].o === o, isW = (w) => T[i] && T[i].w && T[i].w.toUpperCase() === w;
+  const orE = () => { let a = andE(); while (isW('OR')) { i++; a = { t: 'bin', op: 'OR', a, b: andE() }; } return a; };
+  const andE = () => { let a = cmpE(); while (isW('AND')) { i++; a = { t: 'bin', op: 'AND', a, b: cmpE() }; } return a; };
+  const cmpE = () => { const a = addE(); const t = T[i]; if (t && t.o && ['=', '<>', '<', '>', '<=', '>='].includes(t.o)) { i++; return { t: 'bin', op: t.o, a, b: addE() }; } return a; };
+  const addE = () => { let a = mulE(); while (isO('+') || isO('-')) { const op = T[i++].o; a = { t: 'bin', op, a, b: mulE() }; } return a; };
+  const mulE = () => { let a = unE(); while (isO('*') || isO('/') || isW('DIV') || isW('MOD')) { const t = T[i++]; a = { t: 'bin', op: t.o || t.w.toUpperCase(), a, b: unE() }; } return a; };
+  const unE = () => { if (isO('-')) { i++; return { t: 'un', op: '-', a: unE() }; } if (isO('!')) { i++; return { t: 'un', op: '!', a: unE() }; } return prim(); };
+  const prim = () => {
+    const t = T[i++]; if (!t) throw fxUnsup('式が途中で終わっています');
+    if (t.n != null) return { t: 'num', v: t.n };
+    if (t.o === '(') { const e = orE(); if (!isO(')')) throw fxUnsup('( が閉じていません'); i++; return e; }
+    if (t.w) {
+      const w = t.w.toUpperCase();
+      if (w === 'ON') return { t: 'num', v: 1 }; if (w === 'OFF') return { t: 'num', v: 0 };
+      if (isO('[')) {
+        i++; const args = [orE()]; while (isO(',')) { i++; args.push(orE()); }
+        if (!isO(']')) throw fxUnsup('[ が閉じていません'); i++;
+        if (w === 'ATAN2') return { t: 'fn', f: 'ATAN2', args };
+        if (FX_FN[w]) return { t: 'fn', f: w, args };
+        if (w === 'R' || w === 'PR' || w === 'AR' || w === 'P' || FX_IO.includes(w)) return { t: 'var', k: w, idx: args };
+        throw fxUnsup('未対応の項：' + t.w + '[ ]');
+      }
+      if (['UTOOL_NUM', 'UFRAME_NUM', 'OVERRIDE', 'LPOS', 'JPOS'].includes(w) || w[0] === '$') return { t: 'var', k: w, idx: [] };
+      throw fxUnsup('未対応の項：' + t.w);
+    }
+    throw fxUnsup('式が読めません');
+  };
+  const e = orE(); if (i < T.length) throw fxUnsup('式の後ろに余りがあります');
+  return e;
+}
+const fxTruthy = (v) => (Array.isArray(v) ? v.some((x) => x) : !!v);
+const fxZero = () => [0, 0, 0, 0, 0, 0];
+function fxTouch(ctx, k, n){ (ctx.touched[k] || (ctx.touched[k] = new Set())).add(n); }
+function fxIdx(ctx, fr, node, j){ const v = fxEval(ctx, fr, node.idx[j == null ? 0 : j]); if (typeof v !== 'number' || !isFinite(v)) throw fxErr('番号が数ではありません'); return Math.round(v); }
+function fxEval(ctx, fr, n){
+  switch (n.t) {
+    case 'num': return n.v;
+    case 'un': { const v = fxEval(ctx, fr, n.a); if (Array.isArray(v)) throw fxUnsup('位置レジスタの演算'); return n.op === '-' ? -v : (v ? 0 : 1); }
+    case 'fn': {
+      const a = n.args.map((x) => fxEval(ctx, fr, x)); if (a.some((x) => typeof x !== 'number')) throw fxUnsup(n.f + ' に位置は使えません');
+      if (n.f === 'ATAN2') return Math.atan2(a[0], a[1]) * 180 / Math.PI;
+      const r = FX_FN[n.f](a[0]); if (!isFinite(r)) throw fxErr(n.f + ' の計算ができません（' + a[0] + '）'); return r;
+    }
+    case 'var': {
+      const k = n.k;
+      if (k === 'R') { const x = fxIdx(ctx, fr, n); fxTouch(ctx, 'R', x); return ctx.R[x] || 0; }
+      if (k === 'PR') { const x = fxIdx(ctx, fr, n); fxTouch(ctx, 'PR', x); const v = ctx.PR[x] || fxZero(); if (n.idx.length > 1) { const c = fxIdx(ctx, fr, n, 1); if (c < 1 || c > v.length) throw fxErr('PR[' + x + ',' + c + '] の成分がありません'); return v[c - 1]; } return v.slice(); }
+      if (k === 'AR') { const x = fxIdx(ctx, fr, n); const v = fr.ar[x - 1]; return v === undefined ? 0 : v; }
+      if (k === 'P') {
+        const x = fxIdx(ctx, fr, n), q = fr.prog.pos['P' + x]; if (!q || !q.groups[0] || !q.groups[0].vals.length) return fxZero();
+        return q.groups[0].vals.slice(0, 6).map((v) => +v[1]);
+      }
+      if (FX_IO.includes(k)) { const x = fxIdx(ctx, fr, n); fxTouch(ctx, k, x); return (ctx.io[k] && ctx.io[k][x]) || 0; }
+      if (k === 'LPOS' || k === 'JPOS') return ctx.cur.slice();
+      return ctx.sys[k] || 0;
+    }
+    case 'bin': {
+      if (n.op === 'AND') return fxTruthy(fxEval(ctx, fr, n.a)) && fxTruthy(fxEval(ctx, fr, n.b)) ? 1 : 0;
+      if (n.op === 'OR') return fxTruthy(fxEval(ctx, fr, n.a)) || fxTruthy(fxEval(ctx, fr, n.b)) ? 1 : 0;
+      const a = fxEval(ctx, fr, n.a), b = fxEval(ctx, fr, n.b);
+      if (Array.isArray(a) || Array.isArray(b)) {
+        if (Array.isArray(a) && Array.isArray(b) && (n.op === '+' || n.op === '-')) return a.map((x, i) => (n.op === '+' ? x + b[i] : x - b[i]));
+        if (n.op === '=' || n.op === '<>') { const eq = Array.isArray(a) && Array.isArray(b) && a.every((x, i) => x === b[i]); return (n.op === '=') === eq ? 1 : 0; }
+        throw fxUnsup('位置レジスタの ' + n.op + ' 演算');
+      }
+      switch (n.op) {
+        case '+': return a + b; case '-': return a - b; case '*': return a * b;
+        case '/': if (b === 0) throw fxErr('0 で割りました'); return a / b;
+        case 'DIV': if (b === 0) throw fxErr('0 で割りました'); return Math.trunc(a / b);
+        case 'MOD': if (b === 0) throw fxErr('0 で割りました'); return a % b;
+        case '=': return a === b ? 1 : 0; case '<>': return a !== b ? 1 : 0; case '<': return a < b ? 1 : 0; case '>': return a > b ? 1 : 0;
+        case '<=': return a <= b ? 1 : 0; case '>=': return a >= b ? 1 : 0;
+      }
+    }
+  }
+  throw fxUnsup('式');
+}
+const fxNum = (v) => (Array.isArray(v) ? '(' + v.map((x) => +(+x).toFixed(3)).join(', ') + ')' : String(+(+v).toFixed(5)));
+// 行のとなりに出す「その行の結果」
+function fxAnn(ctx, text){ if (!ctx.curProg) return; let m = ctx.ann.get(ctx.curProg); if (!m) ctx.ann.set(ctx.curProg, (m = new Map())); m.set(ctx.curLine, text); }
+function fxLog(ctx, kind, text, fr){
+  const no = fr && ctx.curProg && ctx.curProg.lines[ctx.curLine] ? ctx.curProg.lines[ctx.curLine].no : -1;
+  if (fr && ['reg', 'io', 'jump', 'move', 'call', 'cond', 'wait', 'msg', 'err', 'sys'].includes(kind)) fxAnn(ctx, text.replace(/（変化なし）/, ''));
+  ctx.log.push({ kind, text, at: +ctx.clock.toFixed(2), prog: fr ? fr.prog.name || fr.prog.fname : '', line: fr ? ctx.curLine : -1, no }); if (ctx.log.length > 400) ctx.log.shift(); }
+function fxSet(ctx, fr, lhs, val){
+  const k = lhs.k;
+  if (k === 'R') { const x = fxIdx(ctx, fr, lhs); if (Array.isArray(val)) throw fxUnsup('R に位置は入れられません'); fxTouch(ctx, 'R', x); const old = ctx.R[x] || 0; ctx.R[x] = val; if (old !== val) fxLog(ctx, 'reg', 'R[' + x + '] ' + fxNum(old) + ' → ' + fxNum(val), fr); else fxLog(ctx, 'reg', 'R[' + x + '] = ' + fxNum(val) + '（変化なし）', fr); return; }
+  if (k === 'PR') {
+    const x = fxIdx(ctx, fr, lhs); fxTouch(ctx, 'PR', x);
+    if (lhs.idx.length > 1) { if (Array.isArray(val)) throw fxUnsup('PR の1成分に位置は入れられません'); const c = fxIdx(ctx, fr, lhs, 1); const v = (ctx.PR[x] || fxZero()).slice(); v[c - 1] = val; ctx.PR[x] = v; fxLog(ctx, 'reg', 'PR[' + x + ',' + c + '] = ' + fxNum(val), fr); return; }
+    if (!Array.isArray(val)) throw fxUnsup('PR に数は入れられません（PR[i,j] を使います）');
+    ctx.PR[x] = val.slice(); fxLog(ctx, 'reg', 'PR[' + x + '] = ' + fxNum(val), fr); return;
+  }
+  if (FX_OUT.includes(k)) {
+    const x = fxIdx(ctx, fr, lhs); if (Array.isArray(val)) throw fxUnsup('信号に位置は入れられません'); fxTouch(ctx, k, x);
+    const v = FX_BOOL.includes(k) ? (val ? 1 : 0) : val, old = (ctx.io[k] && ctx.io[k][x]) || 0;
+    (ctx.io[k] || (ctx.io[k] = {}))[x] = v;
+    fxLog(ctx, 'io', k + '[' + x + '] ' + (FX_BOOL.includes(k) ? (v ? 'ON' : 'OFF') : fxNum(v)) + (old === v ? '（変化なし）' : ''), fr); return;
+  }
+  if (['UTOOL_NUM', 'UFRAME_NUM', 'OVERRIDE'].includes(k) || k[0] === '$') { ctx.sys[k] = val; fxLog(ctx, 'sys', k + ' = ' + fxNum(val), fr); return; }
+  throw fxUnsup(k + ' には入れられません（または未対応）');
+}
+
+// 1行を命令に直す（結果は行ごとに覚えておく）
+function fxSplitTop(s, ch){   // いちばん外側にある ch の位置（[ ] ( ) の中は数えない）
+  let d = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '[' || c === '(') d++; else if (c === ']' || c === ')') d--; else if (d === 0 && c === ch) return i; }
+  return -1;
+}
+function fxAssignAt(s){   // 代入の = の位置（比較の = <= >= <> は除く）
+  let d = 0; for (let i = 0; i < s.length; i++) { const c = s[i]; if (c === '[' || c === '(') d++; else if (c === ']' || c === ')') d--; else if (d === 0 && c === '=' && !'<>'.includes(s[i - 1] || '')) return i; }
+  return -1;
+}
+function fxParseStmt(text, raw){
+  const { s, calls } = fxCanon(text), msg = String(raw == null ? text : raw).trim().match(/^(?:ﾒｯｾｰｼﾞ|MESSAGE)\s*\[(.*)\]\s*;?$/);
+  if (msg) return { op: 'msg', text: msg[1] };
+  let m;
+  if (s === '' || s[0] === '!' || s.startsWith('//')) return { op: 'nop' };   // 「//」は、無効にした行
+  if ((m = s.match(/^LBL\[(\d+)\]$/))) return { op: 'nop', label: +m[1] };
+  if ((m = s.match(/^JMP LBL\[(.+)\]$/))) return { op: 'jmp', idx: fxExpr(m[1]) };
+  if ((m = s.match(/^CALL \u0001(\d+)\u0002$/))) return { op: 'call', name: calls[+m[1]].name, args: calls[+m[1]].args };
+  if (s === 'END') return { op: 'end' };
+  if (s === 'ABORT') return { op: 'abort' };
+  if (s === 'PAUSE') return { op: 'pause' };
+  if ((m = s.match(/^UALM\[(.+)\]$/))) return { op: 'ualm', n: fxExpr(m[1]) };
+  if (s === 'ELSE') return { op: 'else' };
+  if (s === 'ENDIF') return { op: 'endif' };
+  if (s === 'ENDFOR') return { op: 'endfor' };
+  if ((m = s.match(/^IF (.*) THEN$/))) return { op: 'ifb', cond: fxExpr(m[1]) };
+  if ((m = s.match(/^IF (.*)$/))) {
+    const at = fxSplitTop(m[1], ',');
+    if (at < 0) throw fxUnsup('IF の後ろに動作がありません');
+    return { op: 'if1', cond: fxExpr(m[1].slice(0, at)), act: fxParseStmt(restoreCalls(m[1].slice(at + 1), calls), '') };
+  }
+  if ((m = s.match(/^FOR (.+?) TO (.+)$/)) || (m = s.match(/^FOR (.+?) DOWNTO (.+)$/))) {
+    const down = /DOWNTO/.test(s), eq = fxAssignAt(m[1]); if (eq < 0) throw fxUnsup('FOR の書き方');
+    return { op: 'for', lhs: fxExpr(m[1].slice(0, eq)), from: fxExpr(m[1].slice(eq + 1)), to: fxExpr(m[2]), down };
+  }
+  if ((m = s.match(/^SELECT (.+?)=(.+?),(.+)$/))) return { op: 'sel', reg: fxExpr(m[1]), v: fxExpr(m[2]), act: fxParseStmt(restoreCalls(m[3], calls), '') };
+  if ((m = s.match(/^=(.+?),(.+)$/))) return { op: 'selc', v: fxExpr(m[1]), act: fxParseStmt(restoreCalls(m[2], calls), '') };
+  if ((m = s.match(/^ELSE,(.+)$/))) return { op: 'selc', v: null, act: fxParseStmt(restoreCalls(m[1], calls), '') };
+  if ((m = s.match(/^SKIP CONDITION (.+)$/))) return { op: 'skipc', cond: fxExpr(m[1]) };
+  if ((m = s.match(/^WAIT (.+)$/))) {
+    let body = m[1], lbl = null, t;
+    if ((t = body.match(/^(.*?) TIMEOUT ?, ?LBL\[(\d+)\]$/))) { body = t[1]; lbl = +t[2]; }
+    const hasCmp = /<>|<=|>=|[=<>]/.test(body) || /\bON\b|\bOFF\b/.test(body);
+    if (!hasCmp && /^\(?\s*[\d.]+\s*\(sec\)\s*\)?$|^\.?\d+\(sec\)$/.test(body.replace(/\s/g, ''))) return { op: 'waitt', time: fxExpr(body.replace(/\(sec\)/, '')) };
+    if (!hasCmp && /^[A-Z]+\[.*\]$/.test(body) && !FX_IO.some((k) => body.startsWith(k + '['))) return { op: 'waitt', time: fxExpr(body) };
+    return { op: 'wait', cond: fxExpr(body), lbl };
+  }
+  if ((m = s.match(/^([JLCA]) (P|PR)\[/))) {
+    const open = s.indexOf('['); let d = 0, close = -1;
+    for (let i = open; i < s.length; i++) { if (s[i] === '[') d++; else if (s[i] === ']' && --d === 0) { close = i; break; } }
+    if (close < 0) throw fxUnsup('位置の書き方');
+    const sk = s.slice(close + 1).match(/\bSKIP ?, ?LBL\[(\d+)\]/);
+    return { op: 'move', kind: m[1], tgt: { t: 'var', k: m[2], idx: [fxExpr(s.slice(open + 1, close))] }, skip: sk ? +sk[1] : null };
+  }
+  const eq = fxAssignAt(s);
+  if (eq > 0) {
+    const lhsS = s.slice(0, eq), rhsS = s.slice(eq + 1), lhs = fxExpr(lhsS);
+    if (lhs.t !== 'var') throw fxUnsup('左辺が読めません');
+    const pm = rhsS.match(/^PULSE(?:, ?([\d.]+) ?sec)?$/);
+    if (pm) return { op: 'pulse', lhs, sec: pm[1] ? +pm[1] : 0 };
+    return { op: 'set', lhs, rhs: fxExpr(rhsS) };
+  }
+  throw fxUnsup('未対応の命令');
+}
+function restoreCalls(str, calls){ return str.replace(/\u0001(\d+)\u0002/g, (m, i) => calls[+i].name + (calls[+i].args ? '(' + calls[+i].args + ')' : '')); }
+function fxOp(p, i){
+  const c = p._fx || (p._fx = []);
+  if (!c[i]) { const ln = p.lines[i]; try { c[i] = fxParseStmt(ln.text, ln.text); } catch (e) { if (e && e.unsup) c[i] = { op: 'unsup', why: e.unsup }; else throw e; } }
+  return c[i];
+}
+// プログラムの中の対応づけ（ラベル・IF〜ENDIF・FOR〜ENDFOR）
+function fxMaps(p){
+  if (p._fxm) return p._fxm;
+  const labels = new Map(), pair = new Map(), stack = [];
+  p.lines.forEach((ln, i) => {
+    const op = fxOp(p, i);
+    if (op.label != null) labels.set(op.label, i);
+    else if (op.op === 'ifb') stack.push({ t: 'if', i, els: -1 });
+    else if (op.op === 'else') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'if') { stack[k].els = i; pair.set(i, { end: -1, owner: stack[k] }); break; } }
+    else if (op.op === 'endif') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'if') { const b = stack.splice(k, 1)[0]; pair.set(b.i, { els: b.els, end: i }); if (b.els >= 0) pair.get(b.els).end = i; break; } }
+    else if (op.op === 'for') stack.push({ t: 'for', i });
+    else if (op.op === 'endfor') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'for') { const b = stack.splice(k, 1)[0]; pair.set(b.i, { end: i }); pair.set(i, { start: b.i }); break; } }
+  });
+  return (p._fxm = { labels, pair });
+}
+
+// 実行の状態
+function fxNewCtx(progs, root, keep){
+  progs.forEach((p) => { p._fx = null; p._fxm = null; });
+  const ctx = { kind: 'fanuc', base: root.lines.length ? root.lines[0].no : 1, V: {}, progs, root, range: null, R: {}, PR: {}, io: {}, sys: {}, touched: {}, names: {}, refs: { R: new Set(), PR: new Set() } };
+  if (keep) { ctx.R = keep.R; ctx.PR = keep.PR; ctx.io = keep.io; ctx.sys = keep.sys; }
+  fxScan(ctx); fxReset(ctx); return ctx;
+}
+function fxReset(ctx){
+  ctx.ann = new Map(); ctx.curProg = null;
+  ctx.frames = [{ prog: ctx.root, pc: ctx.range ? ctx.range.from : 0, ar: [], loc: {} }]; ctx.status = 'ready'; ctx.wait = null; ctx.clock = 0; ctx.log = []; ctx.steps = 0; ctx.cur = fxZero(); ctx.curName = ''; ctx.skipCond = null; ctx.curLine = 0; ctx.msg = ''; ctx.warned = new Set(); ctx.moves = 0;
+}
+function fxClearValues(ctx){ ctx.V = {}; ctx.R = {}; ctx.PR = {}; ctx.io = {}; ctx.sys = {}; ctx.touched = {}; }
+// 呼ばれる先（読み込み済み）まで含めて、使っている信号・レジスタと、その名前を集める
+function fxScan(ctx){
+  const seen = new Set(), todo = [ctx.root], refs = { R: new Set(), PR: new Set() };
+  const TY = FX_IO.concat(['R', 'PR']).join('|');
+  const reRef = new RegExp('(?<![A-Za-z0-9ｦ-ﾟ])(' + TY + '|ﾚｼﾞ|ｲﾁﾚｼﾞ)\\[(\\d+)(?:,\\d+)?(?::([^\\]]*))?\\]', 'g');
+  while (todo.length) {
+    const p = todo.pop(); if (seen.has(p) || p.struct !== 'fanuc-ls') continue; seen.add(p);
+    for (const ln of p.lines) {
+      for (const m of ln.text.matchAll(reRef)) {
+        const k = m[1] === 'ﾚｼﾞ' ? 'R' : m[1] === 'ｲﾁﾚｼﾞ' ? 'PR' : m[1];
+        (refs[k] || (refs[k] = new Set())).add(+m[2]);
+        if (m[3] && m[3].trim() && !ctx.names[k + m[2]]) ctx.names[k + m[2]] = m[3].trim();
+      }
+      const c = ln.text.match(/(?<![ｦ-ﾟA-Za-z_])(?:ﾖﾋﾞﾀﾞｼ|CALL)\s+([^\s,;(]+)/);
+      if (c) { const j = findProgIndex(ctx.progs, c[1], p); if (j >= 0) todo.push(ctx.progs[j]); }
+    }
+  }
+  ctx.refs = refs; ctx.reach = [...seen];
+}
+
+function fxJump(ctx, fr, lbl, why){
+  const to = fxMaps(fr.prog).labels.get(lbl);
+  if (to == null) throw fxErr('ラベル ' + lbl + ' が見つかりません（' + (fr.prog.name || fr.prog.fname) + '）');
+  fr.pc = to; fxLog(ctx, 'jump', (why || 'ジャンプ') + ' → LBL[' + lbl + ']', fr);
+}
+function fxEnd(ctx, why){
+  if (ctx.frames.length > 1) { const f = ctx.frames.pop(); fxLog(ctx, 'call', (f.prog.name || f.prog.fname) + ' を終えて戻りました', ctx.frames[ctx.frames.length - 1]); }
+  else { ctx.status = 'ended'; fxLog(ctx, 'end', why || '終了しました', null); }
+}
+function fxExec(ctx, fr, p, i, op){
+  switch (op.op) {
+    case 'nop': return;
+    case 'unsup': throw fxUnsup(op.why);
+    case 'msg': fxLog(ctx, 'msg', 'メッセージ：' + op.text, fr); ctx.msg = op.text; return;
+    case 'jmp': { const v = fxEval(ctx, fr, op.idx); fxJump(ctx, fr, Math.round(v)); return; }
+    case 'call': {
+      const j = findProgIndex(ctx.progs, op.name, p);
+      if (j < 0) { fxLog(ctx, 'warn', '「' + op.name + '」は読み込まれていないので、呼び出しを飛ばしました（一緒に開くと中も実行します）', fr); return; }
+      const q = ctx.progs[j]; if (q.struct !== 'fanuc-ls') throw fxUnsup('「' + op.name + '」は FANUC のプログラムではありません');
+      if (ctx.frames.length >= 40) throw fxErr('呼び出しが深すぎます（自分を呼び続けていませんか）');
+      const ar = []; if (op.args) { let rest = op.args, k; while (rest.length) { k = fxSplitTop(rest, ','); const a = (k < 0 ? rest : rest.slice(0, k)).trim(); rest = k < 0 ? '' : rest.slice(k + 1);
+        try { ar.push(/^['"]/.test(a) ? a : fxEval(ctx, fr, fxExpr(fxCanon(a).s))); } catch (e) { ar.push(0); } } }
+      ctx.frames.push({ prog: q, pc: 0, ar }); fxLog(ctx, 'call', (q.name || q.fname) + ' を呼び出し' + (ar.length ? '（' + ar.join(', ') + '）' : ''), fr); return;
+    }
+    case 'end': fxEnd(ctx); return;
+    case 'abort': ctx.status = 'ended'; fxLog(ctx, 'end', '強制終了しました', fr); return;
+    case 'pause': ctx.status = 'paused'; fxLog(ctx, 'end', '一時停止（続けるには、実行か1行進めるを押します）', fr); return;
+    case 'ualm': { const n = Math.round(fxEval(ctx, fr, op.n)); ctx.status = 'error'; ctx.msg = 'ユーザアラーム ' + n; fxLog(ctx, 'err', 'ユーザアラーム ' + n + ' で止まりました', fr); return; }
+    case 'if1': if (fxTruthy(fxEval(ctx, fr, op.cond))) { fxLog(ctx, 'cond', '条件が成立', fr); fxExec(ctx, fr, p, i, op.act); } else fxAnn(ctx, '条件は不成立'); return;
+    case 'ifb': {
+      const mp = fxMaps(p).pair.get(i); if (!mp) throw fxErr('IF に対応する ENDIF がありません');
+      if (fxTruthy(fxEval(ctx, fr, op.cond))) { fxAnn(ctx, '条件が成立'); return; }
+      fxAnn(ctx, '条件は不成立');
+      fr.pc = (mp.els >= 0 ? mp.els : mp.end) + 1; return;
+    }
+    case 'else': { const mp = fxMaps(p).pair.get(i); if (mp && mp.end >= 0) fr.pc = mp.end + 1; return; }
+    case 'endif': return;
+    case 'for': {
+      const mp = fxMaps(p).pair.get(i); if (!mp) throw fxErr('FOR に対応する ENDFOR がありません');
+      fxSet(ctx, fr, op.lhs, fxEval(ctx, fr, op.from));
+      const cur = fxEval(ctx, fr, op.lhs), to = fxEval(ctx, fr, op.to);
+      if (op.down ? cur < to : cur > to) fr.pc = mp.end + 1; return;
+    }
+    case 'endfor': {
+      const mp = fxMaps(p).pair.get(i); if (!mp) throw fxErr('ENDFOR に対応する FOR がありません');
+      const f = fxOp(p, mp.start), cur = fxEval(ctx, fr, f.lhs) + (f.down ? -1 : 1);
+      fxSet(ctx, fr, f.lhs, cur);
+      if (!(f.down ? cur < fxEval(ctx, fr, f.to) : cur > fxEval(ctx, fr, f.to))) fr.pc = mp.start + 1; return;
+    }
+    case 'sel': {
+      const v = fxEval(ctx, fr, op.reg); let k = i, hit = null, other = null;
+      if (fxEval(ctx, fr, op.v) === v) hit = op.act;
+      while (p.lines[k + 1] && fxOp(p, k + 1).op === 'selc') { k++; const c = fxOp(p, k); if (c.v === null) other = other || c.act; else if (!hit && fxEval(ctx, fr, c.v) === v) hit = c.act; }
+      fr.pc = k + 1;
+      const act = hit || other; if (act) { fxLog(ctx, 'cond', 'センタク：' + fxNum(v) + ' に合う行を実行', fr); fxExec(ctx, fr, p, i, act); } else fxLog(ctx, 'cond', 'センタク：' + fxNum(v) + ' に合う行がありません', fr);
+      return;
+    }
+    case 'selc': return;
+    case 'skipc': ctx.skipCond = op.cond; fxLog(ctx, 'cond', 'スキップ条件を設定', fr); return;
+    case 'waitt': { const s = fxEval(ctx, fr, op.time); if (typeof s === 'number' && s > 0) ctx.clock += s; return; }
+    case 'wait': {
+      if (fxTruthy(fxEval(ctx, fr, op.cond))) { fxLog(ctx, 'cond', '待ち条件はすでに成立', fr); return; }
+      fr.pc = i; ctx.status = 'waiting'; ctx.wait = { cond: op.cond, lbl: op.lbl, prog: p, line: i }; fxLog(ctx, 'wait', '入力待ち：' + p.lines[i].text.trim().replace(/\s*;$/, ''), fr); return;
+    }
+    case 'set': fxSet(ctx, fr, op.lhs, fxEval(ctx, fr, op.rhs)); return;
+    case 'pulse': {
+      const k = op.lhs.k, x = fxIdx(ctx, fr, op.lhs); if (!FX_BOOL.includes(k) || !FX_OUT.includes(k)) throw fxUnsup('パルスは出力信号だけです');
+      fxTouch(ctx, k, x); fxLog(ctx, 'io', k + '[' + x + '] パルス' + (op.sec ? ' ' + op.sec + ' 秒' : '') + '（ON → 元に戻る）', fr); return;
+    }
+    case 'move': {
+      const v = fxEval(ctx, fr, op.tgt); ctx.cur = v.slice(); ctx.curName = (op.tgt.k === 'P' ? 'P[' : 'PR[') + fxIdx(ctx, fr, op.tgt) + ']'; ctx.moves++;
+      fxLog(ctx, 'move', { J: '関節', L: '直線', C: '円弧', A: '円弧' }[op.kind] + '移動 → ' + ctx.curName, fr);
+      if (op.skip != null && ctx.skipCond && fxTruthy(fxEval(ctx, fr, ctx.skipCond))) fxJump(ctx, fr, op.skip, 'スキップ条件が成立');
+      return;
+    }
+  }
+  throw fxUnsup('未対応の命令');
+}
+// 1行進める。戻り値：進んだか
+function fxStep(ctx){
+  if (ctx.kind === 'yaskawa') return yxStep(ctx);
+  if (ctx.status === 'ended' || ctx.status === 'error') return false;
+  const fr = ctx.frames[ctx.frames.length - 1], p = fr.prog;
+  if (ctx.status === 'paused') ctx.status = 'ready';
+  if (ctx.status === 'waiting') {
+    let ok = false; try { ok = fxTruthy(fxEval(ctx, fr, ctx.wait.cond)); } catch (e) { ok = false; }
+    if (!ok) return false;
+    ctx.status = 'ready'; ctx.wait = null; fxLog(ctx, 'cond', '待ち条件が成立しました', fr); fr.pc++; return true;
+  }
+  if (fr.pc >= p.lines.length) { fxEnd(ctx, 'プログラムの最後まで実行しました'); return true; }
+  const i = fr.pc; ctx.curLine = i; ctx.curProg = p; ctx.steps++; fr.pc = i + 1;
+  try { fxExec(ctx, fr, p, i, fxOp(p, i)); }
+  catch (e) {
+    if (e && e.unsup) { const key = p.name + ':' + i; if (!ctx.warned.has(key)) { ctx.warned.add(key); fxLog(ctx, 'warn', '未対応のため飛ばしました：' + p.lines[i].text.trim().replace(/\s*;$/, '') + '（' + e.unsup + '）', fr); } }
+    else if (e && e.err) { ctx.status = 'error'; ctx.msg = e.err; fxLog(ctx, 'err', e.err, fr); fr.pc = i; }
+    else throw e;
+  }
+  const top = ctx.frames[ctx.frames.length - 1];
+  if (ctx.range && ctx.status === 'ready' && ctx.frames.length === 1 && (top.pc > ctx.range.to || top.pc < ctx.range.from)) { ctx.status = 'ended'; fxLog(ctx, 'end', '指定した範囲（' + (ctx.range.from + ctx.base) + '〜' + (ctx.range.to + ctx.base) + ' 行）を実行しました', null); }
+  return true;
+}
+// 止まるまで実行。理由を返す：'ended' 'error' 'waiting' 'paused' 'break' 'limit'
+function fxRun(ctx, o){
+  o = o || {}; let n = 0, first = true;
+  for (;;) {
+    if (ctx.status === 'ended' || ctx.status === 'error') return ctx.status;
+    const fr = ctx.frames[ctx.frames.length - 1];
+    if (!first && o.bp && ctx.status !== 'waiting' && o.bp(fr.prog, fr.pc)) return 'break';
+    first = false;
+    fxStep(ctx);
+    if (ctx.status === 'waiting') return 'waiting';
+    if (ctx.status === 'paused') return 'paused';
+    if (++n >= (o.max || 20000)) return 'limit';
+  }
+}
+// 入力待ちのタイムアウト（ﾀｲｷ … ｼﾞｶﾝｷﾞﾚ,ﾗﾍﾞﾙ[n]）として扱う
+function fxTimeout(ctx){
+  if (ctx.kind === 'yaskawa') {   // 安川：時間が過ぎても分岐せず、次の行へ進む
+    if (ctx.status !== 'waiting' || !ctx.wait || ctx.wait.tmo == null) return false;
+    const fr = ctx.frames[ctx.frames.length - 1]; ctx.status = 'ready'; ctx.wait = null; fr.pc++; fxLog(ctx, 'wait', '時間切れ：待ちを打ち切って次の行へ進みます', fr); return true;
+  }
+  if (ctx.status !== 'waiting' || !ctx.wait || ctx.wait.lbl == null) return false;
+  const fr = ctx.frames[ctx.frames.length - 1], lbl = ctx.wait.lbl; ctx.status = 'ready'; ctx.wait = null;
+  try { fxJump(ctx, fr, lbl, '時間切れ'); } catch (e) { ctx.status = 'error'; ctx.msg = e.err || String(e); }
+  return true;
+}
+// ---- 実行（安川 INFORM）----
+// FANUC 版と同じ実行の入れ物（fxNewCtx と同じ形）を使い、安川の命令を解釈する。動き・位置の計算・溶接などの機器の命令は実行しない。
+const YX_NUMSIG = ['IG', 'OG', 'IGH', 'OGH', 'AIN', 'AOUT'];   // 数で扱う信号（ほかは ON/OFF）
+const YX_SIGS = ['IN', 'SIN', 'IG', 'IGH', 'AIN', 'OT', 'SOUT', 'OG', 'OGH', 'AOUT'];
+const YX_POSK = ['P', 'BP', 'EX'];
+const YX_DEV = /^(ARCON|ARCOF|ARCSET|ARCMONON|ARCMONOF|AWELD|VWELD|WVON|WVOF|SPOT|SVSPOT|SVSPOTMOV|SVGUNCL|GUNCL|SHCKSET|SHCKRST|TSYNC|ADVSTOP|SPEED|OPTON|OPTOF|NSRCHON|NSRCHOF|CWAIT|SYSTART|SYEND|STROKE|DIALOG|COMM|REFP|SFTON|SFTOF|MACRO1)$/;
+const YX_MOVE = /^(MOVJ|MOVL|MOVC|MOVS|IMOV|SMOVL|SMOVC|SYMOVL|SVSPOTMOV)$/;
+
+// 項（数・変数・信号）の読み取り
+function yxOperand(s){
+  s = String(s).trim(); let m;
+  if (/^[-+]?\d+(?:\.\d+)?$/.test(s)) return { t: 'num', v: +s };
+  if (s === 'ON') return { t: 'num', v: 1 }; if (s === 'OFF') return { t: 'num', v: 0 };
+  if ((m = s.match(/^(L?)(BP|EX|P|B|I|D|R|S)(?:(\d+)|\[(.+)\])$/))) return { t: 'var', k: m[2], loc: !!m[1], idx: m[3] != null ? { t: 'num', v: +m[3] } : yxOperand(m[4]) };
+  if ((m = s.match(/^MREG#\((.+)\)$/))) return { t: 'var', k: 'MREG', loc: false, idx: yxOperand(m[1]) };
+  if ((m = s.match(/^([A-Z]+)#\((.+)\)$/))) return { t: 'sig', k: m[1], idx: yxOperand(m[2]) };
+  throw fxUnsup('未対応の項：' + s);
+}
+// 式（EXPRESS の中身・条件の左右）の読み取り
+function yxExpr(s){
+  const re = /\s*(?:(\d*\.?\d+)|((?:L?(?:BP|EX|P|B|I|D|R|S))(?:\d+|\[[^\]]*\]))|(MREG#\([^)]*\)|[A-Z]+#\([^)]*\))|(ON|OFF)(?![A-Za-z])|([-+*\/()]))/y, T = [];
+  let pos = 0;
+  while (pos < s.length) {
+    if (/^\s*$/.test(s.slice(pos))) break;
+    re.lastIndex = pos; const m = re.exec(s); if (!m) throw fxUnsup('式が読めません：' + s.slice(pos, pos + 10));
+    pos = re.lastIndex; T.push(m[1] != null ? { n: +m[1] } : m[2] != null ? { x: m[2] } : m[3] != null ? { x: m[3] } : m[4] != null ? { x: m[4] } : { o: m[5] });
+  }
+  let i = 0; const isO = (o) => T[i] && T[i].o === o;
+  const addE = () => { let a = mulE(); while (isO('+') || isO('-')) { const op = T[i++].o; a = { t: 'bin', op, a, b: mulE() }; } return a; };
+  const mulE = () => { let a = unE(); while (isO('*') || isO('/')) { const op = T[i++].o; a = { t: 'bin', op, a, b: unE() }; } return a; };
+  const unE = () => { if (isO('-')) { i++; return { t: 'un', a: unE() }; } return prim(); };
+  const prim = () => { const t = T[i++]; if (!t) throw fxUnsup('式が途中で終わっています'); if (t.n != null) return { t: 'num', v: t.n }; if (t.x) return yxOperand(t.x); if (t.o === '(') { const e = addE(); if (!isO(')')) throw fxUnsup('( が閉じていません'); i++; return e; } throw fxUnsup('式が読めません'); };
+  const e = addE(); if (i < T.length) throw fxUnsup('式の後ろに余りがあります'); return e;
+}
+// 条件（IF の後ろ）：A=B ANDEXP C>D OREXP … 。AND を先にまとめ、OR でつなぐ
+function yxCond(s){
+  const ors = String(s).trim().replace(/\bANDEXP\b/g, 'AND').replace(/\bOREXP\b/g, 'OR').split(/\s+OR\s+/).map((g) => g.split(/\s+AND\s+/).map((a) => {
+    const m = a.match(/^(.*?)\s*(<>|<=|>=|=|<|>)\s*(.*)$/);
+    return m ? { l: yxExpr(m[1]), op: m[2], r: yxExpr(m[3]) } : { l: yxExpr(a), op: null };
+  }));
+  return { t: 'cond', ors };
+}
+const yxLbl = (n, idx) => (n.t === 'sig' ? n.k + '#(' + idx + ')' : n.k === 'MREG' ? 'MREG#(' + idx + ')' : (n.loc ? 'L' : '') + n.k + (YX_POSK.includes(n.k) ? String(idx).padStart(3, '0') : String(idx).padStart(3, '0')));
+function yxIdx(ctx, fr, n){ const v = yxRead(ctx, fr, n.idx); if (typeof v !== 'number' || !isFinite(v)) throw fxErr('番号が数ではありません'); return Math.round(v); }
+function yxStore(ctx, fr, n){ const k = (n.loc ? 'L' : '') + n.k; return n.loc ? (fr.loc[k] || (fr.loc[k] = {})) : n.t === 'sig' ? (ctx.io[n.k] || (ctx.io[n.k] = {})) : (ctx.V[k] || (ctx.V[k] = {})); }
+const yxTouchK = (n) => (n.loc ? 'L' : '') + n.k;
+function yxRead(ctx, fr, n){
+  switch (n.t) {
+    case 'num': return n.v;
+    case 'un': { const v = yxRead(ctx, fr, n.a); if (Array.isArray(v)) throw fxUnsup('位置の演算'); return -v; }
+    case 'bin': {
+      const a = yxRead(ctx, fr, n.a), b = yxRead(ctx, fr, n.b); if (Array.isArray(a) || Array.isArray(b)) throw fxUnsup('位置の演算');
+      if (n.op === '+') return a + b; if (n.op === '-') return a - b; if (n.op === '*') return a * b;
+      if (b === 0) throw fxErr('0 で割りました'); return a / b;
+    }
+    case 'var': case 'sig': {
+      if (n.k === 'S') throw fxUnsup('文字列変数');
+      const x = yxIdx(ctx, fr, n); fxTouch(ctx, n.t === 'sig' ? n.k : yxTouchK(n), x);
+      const v = yxStore(ctx, fr, n)[x];
+      if (YX_POSK.includes(n.k)) return v ? v.slice() : fxZero();
+      return v || 0;
+    }
+  }
+  throw fxUnsup('式');
+}
+function yxCondEval(ctx, fr, c){
+  const atom = (a) => { const l = yxRead(ctx, fr, a.l); if (!a.op) return fxTruthy(l); const r = yxRead(ctx, fr, a.r);
+    return { '=': l === r, '<>': l !== r, '<': l < r, '>': l > r, '<=': l <= r, '>=': l >= r }[a.op]; };
+  return c.ors.some((g) => g.every(atom)) ? 1 : 0;
+}
+const yxRound = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
+function yxWrite(ctx, fr, n, val){
+  if (n.t === 'num') throw fxUnsup('定数には入れられません');
+  if (n.k === 'S') throw fxUnsup('文字列変数');
+  const x = yxIdx(ctx, fr, n), st = yxStore(ctx, fr, n), key = n.t === 'sig' ? n.k : yxTouchK(n), label = yxLbl(n, x);
+  fxTouch(ctx, key, x);
+  if (YX_POSK.includes(n.k)) { if (!Array.isArray(val)) throw fxUnsup('位置変数に数は入れられません'); st[x] = val.slice(); fxLog(ctx, 'reg', label + ' = ' + fxNum(val), fr); return; }
+  if (Array.isArray(val)) throw fxUnsup('数の変数に位置は入れられません');
+  let v = val;
+  if (n.t === 'sig') v = YX_NUMSIG.includes(n.k) ? yxRound(val) : (val ? 1 : 0); else if (n.k !== 'R') v = yxRound(val);
+  const old = st[x] || 0; st[x] = v;
+  fxLog(ctx, n.t === 'sig' ? 'io' : 'reg', label + (n.t === 'sig' && !YX_NUMSIG.includes(n.k) ? ' ' + (v ? 'ON' : 'OFF') : ' ' + fxNum(old) + ' → ' + fxNum(v)) + (old === v && n.t !== 'sig' ? '（変化なし）' : ''), fr);
+}
+const yxNeed = (m, text) => { if (!m) throw fxUnsup('書き方が読めません：' + text); return m; };
+// 1行を命令に直す
+function yxParse(text){
+  let s = String(text).trim(); let m;
+  if (s === '' || s[0] === "'") return { op: 'nop' };
+  if ((m = s.match(/^\*(\S+)/))) return { op: 'nop', label: m[1] };
+  s = s.replace(/\s+\/\/.*$/, '');
+  const hm = s.match(/^([A-Z][A-Z0-9]*)(?:\s+(.*))?$/); if (!hm) throw fxUnsup('未対応の命令');
+  const h = hm[1], rest = (hm[2] || '').trim();
+  const condOf = (r) => { const mm = r.match(/^(?:IF|IFEXPRESS)\s+(.*)$/); if (mm) return yxCond(mm[1]); if (r) throw fxUnsup('IF の書き方'); return null; };
+  switch (h) {
+    case 'NOP': return { op: 'nop' };
+    case 'END': return { op: 'end' };
+    case 'RET': return { op: 'end' };
+    case 'PAUSE': return { op: 'pause' };
+    case 'ABORT': return { op: 'abort' };
+    case 'SETUALM': return { op: 'ualm', text: rest };
+    case 'MSG': return { op: 'msg', text: rest.replace(/^"|"$/g, '') };
+    case 'TIMER': { m = yxNeed(rest.match(/^T=([\d.]+)$/), s); return { op: 'timer', sec: +m[1] }; }
+    case 'JUMP': case 'CALL': {
+      m = yxNeed(rest.match(/^(\*\S+|JOB:\S+)(?:\s+(.*))?$/), s);
+      const cond = condOf((m[2] || '').trim());
+      if (m[1][0] === '*') { if (h === 'CALL') throw fxUnsup('CALL の行き先'); return { op: 'jump', label: m[1].slice(1), cond }; }
+      return { op: h === 'JUMP' ? 'jumpjob' : 'call', name: m[1].slice(4), cond };
+    }
+    case 'WAIT': { let body = rest, tmo = null; const t = body.match(/^(.*?)\s+T=([\d.]+)$/); if (t) { body = t[1]; tmo = +t[2]; } return { op: 'wait', cond: yxCond(body), tmo }; }
+    case 'DOUT': { m = yxNeed(rest.match(/^(\S+)\s+(.+)$/), s); const sg = yxOperand(m[1]); if (sg.t !== 'sig') throw fxUnsup('DOUT の信号'); return { op: 'set', dst: sg, src: yxExpr(m[2]) }; }
+    case 'DIN': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'set', dst: yxOperand(m[1]), src: yxOperand(m[2]) }; }
+    case 'PULSE': { m = yxNeed(rest.match(/^(\S+)(?:\s+(\S+))?(?:\s+T=([\d.]+))?$/), s); return { op: 'pulse', sig: yxOperand(m[1]), sec: m[3] ? +m[3] : 0 }; }
+    case 'SET': {
+      if ((m = rest.match(/^(\S+)\s+EXPRESS\s+(.*)$/))) return { op: 'set', dst: yxOperand(m[1]), src: yxExpr(m[2]) };
+      m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'set', dst: yxOperand(m[1]), src: yxOperand(m[2]) };
+    }
+    case 'ADD': case 'SUB': case 'MUL': case 'DIV': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'arith', f: h, dst: yxOperand(m[1]), src: yxOperand(m[2]) }; }
+    case 'AND': case 'OR': case 'XOR': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'bit', f: h, dst: yxOperand(m[1]), src: yxOperand(m[2]) }; }
+    case 'NOT': return { op: 'bit', f: 'NOT', dst: yxOperand(rest), src: null };
+    case 'INC': case 'DEC': return { op: 'arith', f: h === 'INC' ? 'ADD' : 'SUB', dst: yxOperand(rest), src: { t: 'num', v: 1 } };
+    case 'CLEAR': { m = yxNeed(rest.match(/^(\S+)(?:\s+(\S+))?$/), s); if (!/^L?[BIDRS]\d+$/.test(m[1]) && !/^L?(?:BP|EX|P)\d+$/.test(m[1])) throw fxUnsup('CLEAR の対象'); return { op: 'clear', dst: yxOperand(m[1]), n: m[2] || '1' }; }
+    case 'SIN': case 'COS': case 'ATAN': case 'SQRT': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'fn', f: h, dst: yxOperand(m[1]), src: yxOperand(m[2]) }; }
+    case 'SETE': { m = yxNeed(rest.match(/^(\S+)\s+\((.+?)\)\s+(\S+)$/), s); return { op: 'sete', dst: yxOperand(m[1]), ax: yxOperand(m[2]), src: yxOperand(m[3]) }; }
+    case 'GETE': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)\s+\((.+?)\)$/), s); return { op: 'gete', dst: yxOperand(m[1]), src: yxOperand(m[2]), ax: yxOperand(m[3]) }; }
+    case 'SETREG': { m = yxNeed(rest.match(/^(\S+)\s+(.+)$/), s); return { op: 'set', dst: yxOperand(m[1]), src: yxExpr(m[2]) }; }
+    case 'GETREG': { m = yxNeed(rest.match(/^(\S+)\s+(\S+)$/), s); return { op: 'set', dst: yxOperand(m[1]), src: yxOperand(m[2]) }; }
+    case 'IFTHENEXP': case 'IFTHEN': return { op: 'ifb', cond: yxCond(rest) };
+    case 'ELSEIFEXP': return { op: 'elseif', cond: yxCond(rest) };
+    case 'ELSE': return { op: 'else' };
+    case 'ENDIF': return { op: 'endif' };
+    case 'WHILEEXP': return { op: 'while', cond: yxCond(rest) };
+    case 'ENDWHILE': return { op: 'endwhile' };
+  }
+  if (YX_MOVE.test(h)) return { op: 'move', kind: h };
+  if (YX_DEV.test(h)) return { op: 'dev', word: h };
+  throw fxUnsup('未対応の命令（' + h + '）');
+}
+function yxOpAt(p, i){
+  const c = p._yx || (p._yx = []);
+  if (!c[i]) { try { c[i] = yxParse(p.lines[i].text); } catch (e) { if (e && e.unsup) c[i] = { op: 'unsup', why: e.unsup }; else throw e; } }
+  return c[i];
+}
+function yxMaps(p){
+  if (p._yxm) return p._yxm;
+  const labels = new Map(), pair = new Map(), stack = [];
+  p.lines.forEach((ln, i) => {
+    const op = yxOpAt(p, i);
+    if (op.op === 'nop' && op.label != null) labels.set(op.label, i);
+    else if (op.op === 'ifb') stack.push({ t: 'if', i, br: [] });
+    else if (op.op === 'elseif' || op.op === 'else') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'if') { stack[k].br.push(i); break; } }
+    else if (op.op === 'endif') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'if') { const b = stack.splice(k, 1)[0], chain = [b.i, ...b.br, i]; chain.forEach((x, j) => pair.set(x, { next: chain[j + 1], end: i })); break; } }
+    else if (op.op === 'while') stack.push({ t: 'while', i });
+    else if (op.op === 'endwhile') { for (let k = stack.length - 1; k >= 0; k--) if (stack[k].t === 'while') { const b = stack.splice(k, 1)[0]; pair.set(b.i, { end: i }); pair.set(i, { start: b.i }); break; } }
+  });
+  return (p._yxm = { labels, pair });
+}
+function yxNewCtx(progs, root, keep, names){
+  progs.forEach((p) => { p._yx = null; p._yxm = null; });
+  const ctx = { kind: 'yaskawa', progs, root, range: null, base: root.lines.length ? root.lines[0].no : 0, R: {}, PR: {}, V: {}, io: {}, sys: {}, touched: {}, names: {}, refs: {} };
+  if (keep) { ctx.V = keep.V || {}; ctx.io = keep.io; ctx.sys = keep.sys; }
+  yxScan(ctx, names || {}); fxReset(ctx); return ctx;
+}
+function yxScan(ctx, nm){
+  const seen = new Set(), todo = [ctx.root], refs = {};
+  const add = (k, n) => (refs[k] || (refs[k] = new Set())).add(+n);
+  while (todo.length) {
+    const p = todo.pop(); if (seen.has(p) || p.struct !== 'yaskawa-jbi') continue; seen.add(p);
+    for (const ln of p.lines) {
+      const t = ln.text.trim(); if (!t || t[0] === "'" || t[0] === '*') continue;
+      for (const m of t.matchAll(/(?<![A-Za-z0-9])(IN|OT|IG|OG|IGH|OGH|SIN|SOUT|AIN|AOUT)#\((\d+)\)/g)) add(m[1], m[2]);
+      for (const m of t.matchAll(/MREG#\((\d+)\)/g)) add('MREG', m[1]);
+      for (const m of t.matchAll(/(?<![A-Za-z0-9#*:])(BP|EX|P|B|I|D|R)(\d{1,4})(?![0-9A-Za-z])/g)) add(m[1], m[2]);
+      const c = t.match(/^(?:CALL|JUMP)\s+JOB:(\S+)/);
+      if (c) { const j = findProgIndex(ctx.progs, c[1], p); if (j >= 0) todo.push(ctx.progs[j]); }
+    }
+  }
+  ctx.refs = refs; ctx.reach = [...seen];
+  for (const [k, set] of Object.entries(refs)) for (const n of set) {
+    const v = k === 'IN' ? nm['IN:' + n] : k === 'OT' ? nm['OUT:' + n] : nm[k + ':' + n];
+    if (v) ctx.names[k + n] = v;
+  }
+}
+function yxEnd(ctx, why){
+  if (ctx.frames.length > 1) { const f = ctx.frames.pop(); fxLog(ctx, 'call', (f.prog.name || f.prog.fname) + ' を終えて戻りました', ctx.frames[ctx.frames.length - 1]); }
+  else { ctx.status = 'ended'; fxLog(ctx, 'end', why || '終了しました', null); }
+}
+function yxJump(ctx, fr, name, why){
+  const to = yxMaps(fr.prog).labels.get(name);
+  if (to == null) throw fxErr('ラベル *' + name + ' が見つかりません（' + (fr.prog.name || fr.prog.fname) + '）');
+  fr.pc = to; fxLog(ctx, 'jump', (why || 'ジャンプ') + ' → *' + name, fr);
+}
+function yxExec(ctx, fr, p, i, op, entry){
+  switch (op.op) {
+    case 'nop': return;
+    case 'unsup': throw fxUnsup(op.why);
+    case 'dev': fxLog(ctx, 'sys', op.word + '（機器の命令なので、実行せずに進みます）', fr); return;
+    case 'msg': fxLog(ctx, 'msg', 'メッセージ：' + op.text, fr); ctx.msg = op.text; return;
+    case 'timer': ctx.clock += op.sec; fxAnn(ctx, op.sec + ' 秒待ち（待たずに進みます）'); return;
+    case 'end': yxEnd(ctx); return;
+    case 'abort': ctx.status = 'ended'; fxLog(ctx, 'end', '強制終了しました', fr); return;
+    case 'pause': ctx.status = 'paused'; fxLog(ctx, 'end', '一時停止（続けるには、実行か1行進めるを押します）', fr); return;
+    case 'ualm': ctx.status = 'error'; ctx.msg = 'ユーザアラーム ' + op.text; fxLog(ctx, 'err', 'ユーザアラームで止まりました：' + op.text, fr); return;
+    case 'jump': if (!op.cond || yxCondEval(ctx, fr, op.cond)) yxJump(ctx, fr, op.label); else fxAnn(ctx, '条件は不成立'); return;
+    case 'jumpjob': case 'call': {
+      if (op.cond && !yxCondEval(ctx, fr, op.cond)) { fxAnn(ctx, '条件は不成立'); return; }
+      const j = findProgIndex(ctx.progs, op.name, p);
+      if (j < 0) {
+        if (op.op === 'jumpjob') { fxLog(ctx, 'warn', 'ジョブ「' + op.name + '」は読み込まれていないので、ここで終わりとみなします', fr); yxEnd(ctx); }
+        else fxLog(ctx, 'warn', 'ジョブ「' + op.name + '」は読み込まれていないので、呼び出しを飛ばしました（一緒に開くと中も実行します）', fr);
+        return;
+      }
+      const q = ctx.progs[j]; if (q.struct !== 'yaskawa-jbi') throw fxUnsup('「' + op.name + '」は安川のジョブではありません');
+      if (ctx.frames.length >= 40) throw fxErr('呼び出しが深すぎます（自分を呼び続けていませんか）');
+      if (op.op === 'call') { ctx.frames.push({ prog: q, pc: 0, ar: [], loc: {} }); fxLog(ctx, 'call', (q.name || q.fname) + ' を呼び出し', fr); }
+      else { ctx.frames[ctx.frames.length - 1] = { prog: q, pc: 0, ar: [], loc: {} }; fxLog(ctx, 'call', (q.name || q.fname) + ' へジャンプ（元のジョブには戻りません）', fr); }
+      return;
+    }
+    case 'wait': {
+      if (yxCondEval(ctx, fr, op.cond)) { fxAnn(ctx, '待ち条件はすでに成立'); return; }
+      fr.pc = i; ctx.status = 'waiting'; ctx.wait = { cond: op.cond, lbl: null, tmo: op.tmo, prog: p, line: i };
+      fxLog(ctx, 'wait', '入力待ち：' + p.lines[i].text.trim(), fr); return;
+    }
+    case 'set': yxWrite(ctx, fr, op.dst, yxRead(ctx, fr, op.src)); return;
+    case 'pulse': { const x = yxIdx(ctx, fr, op.sig); fxTouch(ctx, op.sig.k, x); fxLog(ctx, 'io', op.sig.k + '#(' + x + ') パルス' + (op.sec ? ' ' + op.sec + ' 秒' : '') + '（ON → 元に戻る）', fr); return; }
+    case 'arith': {
+      const a = yxRead(ctx, fr, op.dst), b = yxRead(ctx, fr, op.src);
+      if (Array.isArray(a) || Array.isArray(b)) {
+        if (!(Array.isArray(a) && Array.isArray(b)) || (op.f !== 'ADD' && op.f !== 'SUB')) throw fxUnsup('位置の ' + op.f);
+        yxWrite(ctx, fr, op.dst, a.map((x, k) => (op.f === 'ADD' ? x + b[k] : x - b[k]))); return;
+      }
+      let r;
+      if (op.f === 'ADD') r = a + b; else if (op.f === 'SUB') r = a - b; else if (op.f === 'MUL') r = a * b;
+      else { if (b === 0) throw fxErr('0 で割りました'); r = op.dst.k === 'R' ? a / b : Math.trunc(a / b); }
+      yxWrite(ctx, fr, op.dst, r); return;
+    }
+    case 'bit': {
+      const a = yxRead(ctx, fr, op.dst), b = op.src ? yxRead(ctx, fr, op.src) : 0; if (Array.isArray(a) || Array.isArray(b)) throw fxUnsup('位置のビット演算');
+      yxWrite(ctx, fr, op.dst, op.f === 'AND' ? (a & b) : op.f === 'OR' ? (a | b) : op.f === 'XOR' ? (a ^ b) : (~a & 255)); return;
+    }
+    case 'fn': {
+      const a = yxRead(ctx, fr, op.src); if (Array.isArray(a)) throw fxUnsup(op.f);
+      const r = op.f === 'SIN' ? Math.sin(a * Math.PI / 180) : op.f === 'COS' ? Math.cos(a * Math.PI / 180) : op.f === 'ATAN' ? Math.atan(a) * 180 / Math.PI : Math.sqrt(a);
+      if (!isFinite(r)) throw fxErr(op.f + ' の計算ができません（' + a + '）'); yxWrite(ctx, fr, op.dst, r); return;
+    }
+    case 'clear': {
+      const x = yxIdx(ctx, fr, op.dst), st = yxStore(ctx, fr, op.dst), pos = YX_POSK.includes(op.dst.k);
+      const keys = op.n === 'ALL' ? Object.keys(st).map(Number).filter((k) => k >= x).concat([x]) : Array.from({ length: Math.max(1, Math.round(+op.n) || 1) }, (_, k) => x + k);
+      for (const k of keys) { st[k] = pos ? fxZero() : 0; fxTouch(ctx, yxTouchK(op.dst), k); }
+      fxLog(ctx, 'reg', yxLbl(op.dst, x) + ' から ' + (op.n === 'ALL' ? 'すべて' : op.n + ' 個') + ' を 0 にしました', fr); return;
+    }
+    case 'sete': {
+      const x = yxIdx(ctx, fr, op.dst), st = yxStore(ctx, fr, op.dst), ax = Math.round(yxRead(ctx, fr, op.ax)), v = yxRead(ctx, fr, op.src);
+      if (Array.isArray(v) || ax < 1 || ax > 6) throw fxUnsup('SETE の書き方'); const cur = (st[x] || fxZero()).slice(); cur[ax - 1] = v; st[x] = cur; fxTouch(ctx, yxTouchK(op.dst), x);
+      fxLog(ctx, 'reg', yxLbl(op.dst, x) + ' の ' + ax + ' 軸 = ' + fxNum(v), fr); return;
+    }
+    case 'gete': {
+      const v = yxRead(ctx, fr, op.src), ax = Math.round(yxRead(ctx, fr, op.ax)); if (!Array.isArray(v) || ax < 1 || ax > 6) throw fxUnsup('GETE の書き方');
+      yxWrite(ctx, fr, op.dst, v[ax - 1]); return;
+    }
+    case 'ifb': case 'elseif': {
+      const mp = yxMaps(p).pair.get(i); if (!mp) throw fxErr(op.op === 'ifb' ? 'IFTHEN に対応する ENDIF がありません' : 'ELSEIF に対応する IFTHEN がありません');
+      if (op.op === 'elseif' && !entry) { fr.pc = mp.end + 1; return; }
+      if (yxCondEval(ctx, fr, op.cond)) { fxAnn(ctx, '条件が成立'); return; }
+      fxAnn(ctx, '条件は不成立'); fr.pc = mp.next; fr.be = mp.next; return;
+    }
+    case 'else': { const mp = yxMaps(p).pair.get(i); if (mp && !entry) fr.pc = mp.end + 1; return; }
+    case 'endif': return;
+    case 'while': {
+      const mp = yxMaps(p).pair.get(i); if (!mp) throw fxErr('WHILEEXP に対応する ENDWHILE がありません');
+      if (yxCondEval(ctx, fr, op.cond)) { fxAnn(ctx, '条件が成立（繰り返し）'); return; }
+      fxAnn(ctx, '条件は不成立（ループを抜けます）'); fr.pc = mp.end + 1; return;
+    }
+    case 'endwhile': { const mp = yxMaps(p).pair.get(i); if (!mp) throw fxErr('ENDWHILE に対応する WHILEEXP がありません'); fr.pc = mp.start; return; }
+    case 'move': {
+      const ref = (p.lines[i].posRefs || []).find((k) => /^C\d+$/.test(k)), q = ref && p.pos[ref];
+      ctx.moves++; ctx.curName = ref ? 'C' + String(+ref.slice(1)).padStart(5, '0') : op.kind; if (q) ctx.cur = q.vals.slice(0, 6);
+      fxLog(ctx, 'move', op.kind + ' → ' + ctx.curName, fr); return;
+    }
+  }
+  throw fxUnsup('未対応の命令');
+}
+function yxStep(ctx){
+  if (ctx.status === 'ended' || ctx.status === 'error') return false;
+  const fr = ctx.frames[ctx.frames.length - 1], p = fr.prog;
+  if (ctx.status === 'paused') ctx.status = 'ready';
+  if (ctx.status === 'waiting') {
+    let ok = false; try { ok = yxCondEval(ctx, fr, ctx.wait.cond); } catch (e) { ok = false; }
+    if (!ok) return false;
+    ctx.status = 'ready'; ctx.wait = null; fxLog(ctx, 'cond', '待ち条件が成立しました', fr); fr.pc++; return true;
+  }
+  if (fr.pc >= p.lines.length) { yxEnd(ctx, 'ジョブの最後まで実行しました'); return true; }
+  const i = fr.pc, entry = fr.be === i; fr.be = -1; ctx.curLine = i; ctx.curProg = p; ctx.steps++; fr.pc = i + 1;
+  try { yxExec(ctx, fr, p, i, yxOpAt(p, i), entry); }
+  catch (e) {
+    if (e && e.unsup) { const key = (p.name || p.fname) + ':' + i; if (!ctx.warned.has(key)) { ctx.warned.add(key); fxLog(ctx, 'warn', '未対応のため飛ばしました：' + p.lines[i].text.trim() + '（' + e.unsup + '）', fr); } }
+    else if (e && e.err) { ctx.status = 'error'; ctx.msg = e.err; fxLog(ctx, 'err', e.err, fr); fr.pc = i; }
+    else throw e;
+  }
+  const top = ctx.frames[ctx.frames.length - 1];
+  if (ctx.range && ctx.status === 'ready' && ctx.frames.length === 1 && (top.pc > ctx.range.to || top.pc < ctx.range.from)) { ctx.status = 'ended'; fxLog(ctx, 'end', '指定した範囲（' + (ctx.range.from + ctx.base) + '〜' + (ctx.range.to + ctx.base) + '）を実行しました', null); }
+  return true;
+}
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -1825,8 +2533,9 @@ function renderOpts(){
 
 function renderScreen(){
   const p = curProg(), scr = $('#screen');
-  $('#cmp-open').classList.toggle('on', !!state.cmp);
+  $('#cmp-open').classList.toggle('on', !!state.cmp); $('#run-open').classList.toggle('on', !!state.run);
   if (state.cmp) return renderCompare();
+  if (state.run) return renderRun();
   if (!p) {
     scr.className = 'empty';
     scr.innerHTML = '<div id="drop"><div class="welcome-neko"><div class="neko-say show">ようこそにゃ！</div><img src="cat.webp" alt=""></div><b>プログラムファイルをここにドロップ</b><div>FANUC（.LS）・安川（.JBI）・NACHI（.100 などの番号の拡張子）に対応。<br>複数まとめて入れると、CALL / JUMP JOB で行き来できます。<br>安川は IONAME.DAT・VARNAME.DAT も入れると、信号・変数を名前で表示します。<br>ファイルはこのブラウザの中だけで読みます（外には送りません）。</div><div><button class="btn" id="sample">サンプルを見る</button> <button class="btn" id="sample-flow">フローのサンプルを見る</button></div></div>';
@@ -1905,6 +2614,7 @@ function fanucPosCard(p, key){
 function renderSide(){
   const p = curProg(), el = $('#side');
   if (state.cmp) return renderCmpSide();
+  if (state.run) return renderRunSide();
   if (!p) { el.innerHTML = ''; return; }
   const ln = p.lines[state.sel];
   const info = [['メーカー', p.prof.name], ['ファイル', p.fname], ['名前', p.name]];
@@ -2191,9 +2901,11 @@ function pmSave(){
 
 document.addEventListener('click', (e) => {
   const t = e.target;
-  if (t.id === 'cmp-open') toggleCompare();
+  if (t.id === 'cmp-open') { state.run = null; toggleCompare(); }
+  else if (t.id === 'run-open') { state.cmp = null; toggleRun(); }
   else if (state.cmp && cmpClick(t)) return;
-  else if (t.id === 'open') { state.cmp = null; renderScreen(); renderSide(); $('#file').click(); }
+  else if (state.run && runClick(t)) return;
+  else if (t.id === 'open') { leaveModes(); renderScreen(); renderSide(); $('#file').click(); }
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
@@ -2222,13 +2934,13 @@ document.addEventListener('click', (e) => {
   else if (t.dataset && t.dataset.x != null) {
     const i = +t.dataset.x;
     if (isDirty(state.progs[i]) && !confirm('「' + state.progs[i].fname + '」は編集中です。閉じると、編集した内容は失われます（書き出していない場合）。閉じますか？')) return;
-    state.cmp = null; state.progs.splice(i, 1); state.back = [];
+    leaveModes(); state.progs.splice(i, 1); state.back = [];
     state.cur = Math.min(state.cur, state.progs.length - 1); if (i < state.cur) state.cur--; state.sel = 0; render(); e.stopPropagation();
-  } else if (t.closest('.tab')) { state.cmp = null; state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
+  } else if (t.closest('.tab')) { leaveModes(); state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
   else if (t.closest('.seg[data-opt] button')) { state.opts[t.closest('.seg').dataset.opt] = t.dataset.v; saveOpts(); renderOpts(); renderScreen(); }
   else if (t.closest('.row')) { setSel(+t.closest('.row').dataset.i); const r = $('#rows'); if (r) r.focus({ preventScroll: true }); }
 });
-document.addEventListener('dblclick', (e) => { if (!state.cmp && e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
+document.addEventListener('dblclick', (e) => { if (!state.cmp && !state.run && e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
 $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 $('#flow-file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 // メーカー設定のフォーム：入力するたびに pmWork へ書き込む（再描画はしない）
@@ -2249,6 +2961,7 @@ window.addEventListener('drop', (e) => { e.preventDefault(); document.body.class
 
 window.addEventListener('keydown', (e) => {
   if (state.cmp) return cmpKeys(e);
+  if (state.run) return runKeys(e);
   if (!curProg() || (e.target.closest && e.target.closest('select,input,textarea,dialog'))) return;
   if (EDITABLE(curProg())) {
     const mod = e.ctrlKey || e.metaKey;
@@ -2468,6 +3181,7 @@ function cmpBefore(p){   // 編集中のプログラムの、編集前の内容
 }
 function toggleCompare(){
   if (state.cmp) { state.cmp = null; return render(); }
+  state.run = null;
   const a = curProg(); if (!a) return toast('先に、比べたいファイルを開いてください。');
   const others = state.progs.filter((p) => p !== a && p.struct === a.struct && !p.isPose === !a.isPose);
   const mate = others.find((p) => p.fname === a.fname) || others.find((p) => p.name && p.name === a.name);
@@ -2588,6 +3302,191 @@ document.addEventListener('change', (e) => {
   state.cmp[side] = p; state.cmp.sel = -1; state.cur = Math.max(0, state.progs.indexOf(state.cmp.a)); render();
 });
 $('#cmp-file').addEventListener('change', (e) => { const files = [...e.target.files], side = e.target.dataset.side; e.target.value = ''; cmpLoad(files, side); });
+
+// ============ 実行モードの画面 ============
+const RUN_STATUS = { ready: ['準備OK', '#5BC38A'], waiting: ['入力待ち', '#F0A93A'], paused: ['一時停止', '#F0A93A'], ended: ['終了', '#8B97A6'], error: ['エラーで停止', '#FF8B7A'] };
+const RUN_TYPES = [['DI', '入力 DI'], ['RI', '入力 RI'], ['GI', 'グループ入力 GI'], ['AI', 'アナログ入力 AI'], ['SI', 'SI'], ['UI', 'UI'], ['WI', 'WI'], ['DO', '出力 DO'], ['RO', '出力 RO'], ['GO', 'グループ出力 GO'], ['AO', 'アナログ出力 AO'], ['SO', 'SO'], ['UO', 'UO'], ['WO', 'WO'], ['F', 'フラグ F'], ['M', 'マーカ M']];
+const runTop = () => { const c = state.run.ctx; return c.frames[c.frames.length - 1]; };
+const runBp = (p) => { const m = state.run.bps; if (!m.has(p)) m.set(p, new Set()); return m.get(p); };
+
+function leaveModes(){ state.cmp = null; state.run = null; }
+function toggleRun(){
+  if (state.run) { state.run = null; return render(); }
+  const p = curProg();
+  if (!p) return toast('先に、実行したいプログラムを開いてください。');
+  if ((p.struct !== 'fanuc-ls' && p.struct !== 'yaskawa-jbi') || p.isPose) return toast('実行モードは FANUC（.LS）と安川（.JBI）に対応しています。');
+  const keep = state.runKeep && state.runKeep.root === p ? state.runKeep.vals : null;
+  const ctx = p.struct === 'yaskawa-jbi' ? yxNewCtx(state.progs, p, keep, state.names) : fxNewCtx(state.progs, p, keep);
+  state.runKeep = { root: p, vals: { R: ctx.R, PR: ctx.PR, io: ctx.io, sys: ctx.sys, V: ctx.V } };
+  state.cmp = null; togglePal(false); state.lineEdit = false;
+  state.run = { ctx, bps: new Map(), auto: false, n: state.progs.length, phase: 'setup', setup: { range: 'all', from: ctx.base, to: ctx.base + p.lines.length - 1, mode: 'step' } };
+  render();
+}
+function runAfter(){   // 実行のあとの画面更新と、飛んだ先の行を見える位置へ
+  renderScreen(); renderSide();
+}
+function runStart(){
+  const r = state.run, c = r.ctx, s = r.setup, n = c.root.lines.length, lo = c.base, hi = c.base + n - 1, cl = (x, a, b) => Math.max(a, Math.min(b, Math.round(+x) || a));
+  if (!n) return toast('このプログラムには行がありません。');
+  if (s.range === 'part') { s.from = cl(s.from, lo, hi); s.to = cl(s.to, s.from, hi); c.range = { from: s.from - c.base, to: s.to - c.base }; } else c.range = null;
+  fxReset(c); r.phase = 'run'; r.auto = false;
+  if (s.mode === 'run') runGo(); else runAfter();
+}
+function runGo(){
+  const r = state.run, c = r.ctx;
+  if (r.phase === 'setup') return runStart();
+  if (c.status === 'ended' || c.status === 'error') return toast('終わっています。「最初から」を押すと、もう一度実行できます。');
+  r.auto = true;
+  const why = fxRun(c, { bp: (p, i) => runBp(p).has(i) });
+  if (why === 'limit') { r.auto = false; toast('20000 行実行しても止まらないので、いったん止めました（終わらないループかもしれません）。'); }
+  runAfter();
+}
+function runStep(){
+  const r = state.run, c = r.ctx;
+  if (r.phase === 'setup') return runStart();
+  if (c.status === 'ended' || c.status === 'error') return toast('終わっています。「最初から」を押すと、もう一度実行できます。');
+  r.auto = false; const ok = fxStep(c);
+  if (!ok && c.status === 'waiting') toast('待ち条件がまだ成立していません。右の信号を切り替えてください。');
+  runAfter();
+}
+function runChanged(){   // 信号やレジスタの値を手で変えたあと：実行中の入力待ちなら、自動で続きを実行する
+  const r = state.run, c = r.ctx;
+  if (r.auto && c.status === 'waiting') { fxRun(c, { bp: (p, i) => runBp(p).has(i) }); }
+  runAfter();
+}
+function runClick(t){
+  const r = state.run, c = r.ctx, act = t.dataset && t.dataset.run;
+  if (act === 'start') runStart();
+  else if (act === 'setup') { fxReset(c); r.phase = 'setup'; r.auto = false; runAfter(); }
+  else if (act === 'go') runGo();
+  else if (act === 'step') runStep();
+  else if (act === 'reset') { fxReset(c); r.auto = false; runAfter(); }
+  else if (act === 'clear') { if (confirm('信号・レジスタの値を、すべて 0 に戻します。よいですか？')) { fxClearValues(c); state.runKeep.vals = { R: c.R, PR: c.PR, io: c.io, sys: c.sys, V: c.V }; fxReset(c); r.auto = false; runAfter(); } }
+  else if (act === 'timeout') { if (fxTimeout(c)) { if (r.auto) fxRun(c, { bp: (p, i) => runBp(p).has(i) }); runAfter(); } }
+  else if (act === 'close') toggleRun();
+  else if (t.dataset && t.dataset.sig) {
+    const [k, n] = t.dataset.sig.split(':'); (c.io[k] || (c.io[k] = {}))[+n] = (c.io[k][+n] ? 0 : 1);
+    fxLog(c, 'io', runSigLabel(c, k, n) + ' を手で ' + (c.io[k][+n] ? 'ON' : 'OFF') + ' にしました', null); runChanged();
+  }
+  else if (r.phase === 'setup' && t.closest('.row')) {   // 範囲の指定：クリック＝開始行、Shift+クリック＝終了行
+    const i = +t.closest('.row').dataset.i + c.base, s = r.setup; s.range = 'part';
+    if (event.shiftKey) s.to = Math.max(i, s.from); else { s.from = i; if (s.to < i) s.to = i; }
+    runAfter();
+  }
+  else if (t.closest('.row')) { const i = +t.closest('.row').dataset.i, s = runBp(r.shown || runTop().prog); if (s.has(i)) s.delete(i); else s.add(i); runAfter(); }
+  else return false;
+  return true;
+}
+function runKeys(e){
+  if (e.target.closest && e.target.closest('select,input,textarea,dialog')) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Enter' && state.run.phase === 'setup') { e.preventDefault(); return runStart(); }
+  const f = e.key === 'F5' ? runGo : e.key === 'F10' ? runStep : e.key === 'Escape' ? toggleRun
+    : e.key === 'F9' ? () => { const s = runBp(runTop().prog), i = runTop().pc; if (s.has(i)) s.delete(i); else s.add(i); runAfter(); } : null;
+  if (f) { e.preventDefault(); f(); }
+}
+function renderRun(){
+  const r = state.run, c = r.ctx, scr = $('#screen');
+  if (r.n !== state.progs.length) { r.n = state.progs.length; if (c.kind === 'yaskawa') yxScan(c, state.names); else fxScan(c); toast('読み込んだファイルを、呼び出し先として加えました。'); }
+  const fr = runTop(), done = c.status === 'ended' || c.status === 'error', p = done && c.curProg ? c.curProg : fr.prog, fx = activeFx(p.prof, state.opts); fx.nameMap = state.names; r.shown = p;
+  scr.className = [p.prof.skin || 'plain'].concat(fx.cls).join(' ');
+  const setup = r.phase === 'setup', su = r.setup, ann = c.ann.get(p) || new Map();
+  const inr = (i) => (setup ? su.range === 'part' && i >= su.from - c.base && i <= su.to - c.base : !!c.range && p === c.root && i >= c.range.from && i <= c.range.to);
+  const st = setup ? ['実行の準備中', '#8B97A6'] : RUN_STATUS[c.status] || RUN_STATUS.ready, bps = runBp(p), cur = done ? Math.min(c.curLine, p.lines.length - 1) : Math.min(fr.pc, p.lines.length - 1);
+  const b = (a, t, tip, dis) => '<button class="tb-b" data-run="' + a + '" title="' + escA(tip) + '"' + (dis ? ' disabled' : '') + '>' + t + '</button>';
+  const n = c.root.lines.length, lo = c.base, hi = c.base + n - 1, pb = p.lines.length ? p.lines[0].no : 1;
+  const setupHtml = !setup ? '' : '<div class="rsetup"><div><b>実行する範囲</b><label><input type="radio" name="rs-range" data-rs="range" value="all"' + (su.range === 'all' ? ' checked' : '') + '> 全部（' + lo + '〜' + hi + ' 行）</label>' +
+    '<label><input type="radio" name="rs-range" data-rs="range" value="part"' + (su.range === 'part' ? ' checked' : '') + '> 範囲を指定： <input class="sv" type="number" min="' + lo + '" max="' + hi + '" data-rs="from" value="' + su.from + '"> 〜 <input class="sv" type="number" min="' + lo + '" max="' + hi + '" data-rs="to" value="' + su.to + '"> 行</label>' +
+    '<div class="note">行をクリック＝開始行、Shift+クリック＝終了行。範囲の外に出たら止まります（CALL の中は最後まで動きます）。</div></div>' +
+    '<div><b>進め方</b><label><input type="radio" name="rs-mode" data-rs="mode" value="step"' + (su.mode === 'step' ? ' checked' : '') + '> 1ステップずつ（開始すると先頭で止まり、「1行進める」で進めます）</label>' +
+    '<label><input type="radio" name="rs-mode" data-rs="mode" value="run"' + (su.mode === 'run' ? ' checked' : '') + '> ステップなし（止まる所まで一気に実行します）</label></div>' +
+    '<div class="rs-go"><button class="btn primary" data-run="start">開始（Enter）</button> <button class="btn" data-run="close">やめる</button></div></div>';
+  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + (c.frames.length > 1 ? '　（呼び出し ' + (c.frames.length - 1) + ' 段目）' : '') + '</span><span>' + (cur + pb) + ' / ' + (pb + p.lines.length - 1) + '</span></div>' + setupHtml +
+    (setup ? '' : '<div class="tb">' + b('go', '▶ 実行', '止まる所まで実行（F5）。入力待ちで止まったら、信号を切り替えると続きます', done) + b('step', '1行進める', '次の1行だけ実行（F10）', done) + b('reset', '最初から', '信号・レジスタの値は残して、先頭から') +
+    b('clear', '値を初期化', '信号・レジスタ・変数をすべて 0 に戻す') + (c.status === 'waiting' && c.wait && (c.wait.lbl != null || c.wait.tmo != null) ? b('timeout', '時間切れにする', c.kind === 'yaskawa' ? '時間（T=）が過ぎた場合：待ちを打ち切って次の行へ' : 'ﾀｲｷ の ｼﾞｶﾝｷﾞﾚ のラベルへ飛ぶ') : '') +
+    b('setup', '範囲・進め方', '実行する範囲と進め方を選び直す') + '<span class="sp"></span><span class="dirty" style="color:' + st[1] + '">● ' + st[0] + (c.range && p === c.root ? '（' + (c.range.from + c.base) + '〜' + (c.range.to + c.base) + ' 行）' : '') + '</span>' + b('close', '実行を終わる', 'Esc') + '</div>') +
+    '<div id="rows" class="run" tabindex="0">' + p.lines.map((ln, i) => {
+      let h = rowHtml(p, ln, i, !setup && i === cur, fx);
+      if (bps.has(i)) h = h.replace('class="row ', 'class="row bp ');
+      if (inr(i)) h = h.replace('class="row ', 'class="row inr ');
+      if (!setup && ann.has(i)) h = h.replace(/<\/div>$/, '<span class="ann">← ' + esc(ann.get(i)) + '</span></div>');
+      return h;
+    }).join('') + '</div>' +
+    '<div class="hint">行をクリック：ブレークポイント（赤い印）　右に各行の結果が出ます　F5：実行　F10：1行進める　F9：今の行にブレーク　Esc：終わる　※動きは再現しません。時間は待たずに進めます</div>';
+  const rows = $('#rows'), el = rows.children[cur];
+  if (el) { const t = el.offsetTop, h = el.offsetHeight; if (t < rows.scrollTop + h * 2 || t + h > rows.scrollTop + rows.clientHeight - h * 2) rows.scrollTop = Math.max(0, t - rows.clientHeight / 3); }
+  rows.focus({ preventScroll: true });
+}
+const runBool = (c, k) => (c.kind === 'yaskawa' ? !YX_NUMSIG.includes(k) : FX_BOOL.includes(k));
+const runSigLabel = (c, k, n) => (c.kind === 'yaskawa' ? k + '#(' + n + ')' : k + '[' + n + ']');
+const runPad = (c, k, n) => (c.kind === 'yaskawa' ? (k === 'MREG' ? 'MREG#(' + n + ')' : k + String(n).padStart(3, '0')) : k + '[' + n + ']');
+function runSigRow(c, k, n){
+  const bool = runBool(c, k), v = (c.io[k] && c.io[k][n]) || 0, name = c.names[k + n];
+  return '<span class="sn">' + runSigLabel(c, k, n) + '</span><span class="nm" title="' + escA(name || '') + '">' + esc(name || '') + '</span>' +
+    (bool ? '<button class="sg' + (v ? ' on' : '') + '" data-sig="' + k + ':' + n + '">' + (v ? 'ON' : 'OFF') + '</button>' : '<input class="sv" type="number" data-val="' + k + ':' + n + '" value="' + v + '">');
+}
+const runValRow = (c, k, n, v, key) => '<span class="sn">' + runPad(c, k, n) + '</span><span class="nm" title="' + escA(c.names[key + n] || '') + '">' + esc(c.names[key + n] || '') + '</span><input class="sv" type="number" step="any" data-val="' + key + ':' + n + '" value="' + v + '">';
+function runSigTypes(c){
+  if (c.kind !== 'yaskawa') return RUN_TYPES;
+  const base = [['IN', '入力 IN#'], ['SIN', 'SIN#'], ['IG', 'グループ入力 IG#'], ['IGH', 'IGH#'], ['AIN', 'AIN#'], ['OT', '出力 OT#'], ['SOUT', 'SOUT#'], ['OG', 'グループ出力 OG#'], ['OGH', 'OGH#'], ['AOUT', 'AOUT#']];
+  const known = new Set(base.map((x) => x[0]).concat(['B', 'I', 'D', 'R', 'P', 'BP', 'EX', 'MREG']));
+  for (const k of Object.keys(c.touched)) if (!known.has(k) && !/^L[BIDRP]$/.test(k) && Object.keys(c.io).includes(k)) base.push([k, k + '#']);
+  return base;
+}
+function runBodyF(c, ids){
+  let h = '';
+  const rg = ids('R'), pr = ids('PR');
+  h += '<div class="card"><h2>レジスタ R（値は直接書き換えられます）</h2>' + (rg.length ? '<div class="sgrid">' + rg.map((n) => runValRow(c, 'R', n, c.R[n] || 0, 'R')).join('') + '</div>' : '<div class="note">レジスタを使っていません。</div>') + '</div>';
+  if (pr.length) h += '<div class="card"><h2>位置レジスタ PR</h2><div class="note">X, Y, Z, W, P, R の順</div><table class="cmpt">' + pr.map((n) => '<tr><th>PR[' + n + ']' + (c.names['PR' + n] ? ' ' + esc(c.names['PR' + n]) : '') + '</th><td>' + esc(fxNum(c.PR[n] || fxZero())) + '</td></tr>').join('') + '</table></div>';
+  return h;
+}
+function runBodyY(c, ids, fr){
+  let h = '';
+  const groups = [['B', 'バイト変数 B'], ['I', '整数変数 I'], ['D', '倍長整数変数 D'], ['R', '実数変数 R'], ['MREG', 'MREG#（SETREG / GETREG）']];
+  const body = groups.map(([k, lab]) => { const a = ids(k); return a.length ? '<div class="pal-g">' + lab + '</div><div class="sgrid">' + a.map((n) => runValRow(c, k, n, (c.V[k] && c.V[k][n]) || 0, k)).join('') + '</div>' : ''; }).join('');
+  h += '<div class="card"><h2>変数（値は直接書き換えられます）</h2>' + (body || '<div class="note">変数を使っていません。</div>') + '</div>';
+  const loc = Object.keys(fr.loc || {}).filter((k) => /^L[BIDR]$/.test(k) && Object.keys(fr.loc[k]).length).map((k) => { const a = Object.keys(fr.loc[k]).map(Number).sort((x, y) => x - y); return '<div class="pal-g">' + k + '</div><div class="sgrid">' + a.map((n) => runValRow(c, k, n, fr.loc[k][n] || 0, k)).join('') + '</div>'; }).join('');
+  if (loc) h += '<div class="card"><h2>ローカル変数（いまのジョブ）</h2>' + loc + '</div>';
+  const pos = YX_POSK.map((k) => [k, ids(k)]).filter(([k, a]) => a.length);
+  if (pos.length) h += '<div class="card"><h2>位置変数</h2><div class="note">S, L, U, R, B, T の順（SETE / GETE / SET / ADD / SUB で変わります）</div><table class="cmpt">' + pos.map(([k, a]) => a.map((n) => '<tr><th>' + k + String(n).padStart(3, '0') + (c.names[k + n] ? ' ' + esc(c.names[k + n]) : '') + '</th><td>' + esc(fxNum((c.V[k] && c.V[k][n]) || fxZero())) + '</td></tr>').join('')).join('') + '</table></div>';
+  return h;
+}
+function renderRunSide(){
+  const r = state.run, c = r.ctx, el = $('#side'), fr = runTop(), st = RUN_STATUS[c.status] || RUN_STATUS.ready, pb = fr.prog.lines.length ? fr.prog.lines[0].no : 1;
+  const ids = (k) => [...new Set([...(c.refs[k] || []), ...(c.touched[k] || [])])].sort((a, b) => a - b);
+  let h = '<div class="card"><h2>いまの状態</h2><dl class="kv"><dt>状態</dt><dd style="color:' + st[1] + '">' + st[0] + '</dd><dt>実行中</dt><dd>' + esc(fr.prog.name || fr.prog.fname) + '　' + (Math.min(fr.pc, fr.prog.lines.length - 1) + pb) + ' 行目</dd>' +
+    (c.frames.length > 1 ? '<dt>呼び出し</dt><dd>' + c.frames.map((f) => esc(f.prog.name || f.prog.fname)).join(' → ') + '</dd>' : '') +
+    '<dt>経過</dt><dd>' + c.clock.toFixed(2) + ' 秒（待ち時間の合計）</dd><dt>実行行数</dt><dd>' + c.steps + '</dd><dt>移動</dt><dd>' + c.moves + ' 回' + (c.curName ? '（いま ' + esc(c.curName) + '）' : '') + '</dd></dl>';
+  if (c.status === 'waiting' && c.wait) h += '<div class="note warn">入力待ちです。下の信号をクリックして条件を成立させると、続きを自動で実行します。' + (c.wait.lbl != null ? '時間切れの動きを見るなら「時間切れにする」。' : c.wait.tmo != null ? '時間（T=' + c.wait.tmo + ' 秒）が過ぎた場合の動き（次の行へ進む）を見るなら「時間切れにする」。' : '') + '</div>';
+  if (c.status === 'error') h += '<div class="note warn">' + esc(c.msg) + '</div>';
+  if (c.msg && c.status !== 'error') h += '<div class="note">最後のメッセージ：' + esc(c.msg) + '</div>';
+  h += '</div>';
+  const sig = runSigTypes(c).map(([k, lab]) => { const a = ids(k); return a.length ? '<div class="pal-g">' + lab + '</div><div class="sgrid">' + a.map((n) => runSigRow(c, k, n)).join('') + '</div>' : ''; }).join('');
+  h += '<div class="card"><h2>信号（クリックで ON / OFF）</h2>' + (sig || '<div class="note">このプログラムには信号がありません。</div>') + '</div>';
+  h += c.kind === 'yaskawa' ? runBodyY(c, ids, fr) : runBodyF(c, ids);
+  h += '<div class="card"><h2>実行の記録（新しい順）</h2><div class="rlog">' + (c.log.length ? c.log.slice(-80).reverse().map((e) => '<div class="rl-' + e.kind + '"><i>' + e.at.toFixed(2) + '</i>' + esc(e.text) + (e.prog && e.no >= 0 ? '<small>' + esc(e.prog) + ' ' + e.no + '</small>' : '') + '</div>').join('') : '<div class="note">まだ何も実行していません。</div>') + '</div></div>';
+  el.innerHTML = h;
+}
+function runSetVal(c, k, n, x){
+  if (c.kind === 'yaskawa') {
+    if (/^L[BIDR]$/.test(k)) { const fr = runTop(); (fr.loc[k] || (fr.loc[k] = {}))[n] = x; }
+    else if (YX_SIGS.includes(k) || (c.io[k] && !c.V[k])) (c.io[k] || (c.io[k] = {}))[n] = x;
+    else (c.V[k] || (c.V[k] = {}))[n] = x;
+  } else if (k === 'R') c.R[n] = x; else (c.io[k] || (c.io[k] = {}))[n] = x;
+}
+document.addEventListener('change', (e) => {
+  const rs = e.target.dataset && e.target.dataset.rs;
+  if (rs && state.run) {
+    const su = state.run.setup, c = state.run.ctx, lo = c.base, hi = c.base + c.root.lines.length - 1;
+    if (rs === 'range' || rs === 'mode') su[rs] = e.target.value;
+    else { su[rs] = Math.max(lo, Math.min(hi, Math.round(+e.target.value) || lo)); su.range = 'part'; if (su.to < su.from) { if (rs === 'from') su.to = su.from; else su.from = su.to; } }
+    return runAfter();
+  }
+  const v = e.target.dataset && e.target.dataset.val; if (!v || !state.run) return;
+  const c = state.run.ctx, [k, n] = v.split(':'), x = +e.target.value; if (!isFinite(x)) return;
+  runSetVal(c, k, +n, x);
+  fxLog(c, 'io', (k[0] === 'L' || !YX_SIGS.includes(k) ? runPad(c, k, n) : runSigLabel(c, k, n)) + ' を手で ' + x + ' にしました', null); runChanged();
+});
 
 const SAMPLE_FLOW = { format: 'tpn-flow/1', name: 'PICK_DEMO', source: { app: 'sample', vendorHint: 'fanuc' }, steps: [
   { kind: 'comment', text: '取出しの流れ（サンプル）' },
