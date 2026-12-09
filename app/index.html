@@ -237,6 +237,7 @@
 .io-row input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--border);border-radius:4px;color:var(--text);font:13px var(--mono);padding:2px 5px}
 .io-row input.chg{border-color:var(--accent);color:var(--accent)}
 #io-help{margin:0}
+#nm-secs{flex-wrap:wrap}
 .fbar{display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--surface-2);border-bottom:1px solid var(--border)}
 .fbar input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--accent);border-radius:5px;color:var(--text);padding:3px 6px;font:13px var(--mono)}
 .fcnt{font-size:12px;color:var(--text-dim);min-width:72px;text-align:right}
@@ -259,7 +260,7 @@
   <button class="btn" id="run-open" title="FANUC・安川のプログラムを1行ずつ実行して、信号・レジスタ・変数の変化を見ます（動きは再現しません）">実行</button>
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
   <input type="file" id="cmp-file" hidden>
-  <button class="btn" id="io-open" title="安川の IONAME.DAT（入出力の名称）を、番号の表で編集します">IO名称</button>
+  <button class="btn" id="io-open" title="安川の IONAME.DAT（入出力の名称）・VARNAME.DAT（変数の名前）を、番号の表で編集します">IO・変数名</button>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
@@ -279,7 +280,7 @@
 
 <dialog id="io-dlg">
   <div class="io-top">
-    <h3>IO名称（安川 IONAME.DAT）</h3><span class="note" id="io-file"></span><span class="sp"></span>
+    <h3>名称（安川）</h3><span class="seg"><button data-nmkind="io">IO（IONAME.DAT）</button><button data-nmkind="var">変数（VARNAME.DAT）</button></span><span class="note" id="io-file"></span><span class="sp"></span>
     <button class="btn sm" id="io-load">ファイルを開く</button>
     <button class="btn sm" id="io-revert">開いた時に戻す</button>
     <button class="btn sm primary" id="io-write" title="開いた IONAME.DAT そのものを書き換えます（Chrome・Edge）">書き込み</button>
@@ -288,7 +289,7 @@
     <input type="file" id="io-input" accept=".dat,.DAT" hidden>
   </div>
   <div class="io-bar">
-    <span class="seg"><button id="io-in" data-iosec="IN">入力 IN#</button><button id="io-out" data-iosec="OUT">出力 OT#</button></span>
+    <span class="seg" id="nm-secs"></span>
     <label>番号へ <input type="number" id="io-jump" min="1"></label>
     <input type="search" id="io-q" placeholder="名前を探す" spellcheck="false">
     <label><input type="checkbox" id="io-named"> 名前がある所だけ</label>
@@ -913,6 +914,41 @@ function ioSet(d, sec, n, name){
   const i = d.secs[sec].start + Math.floor((n - 1) / 4), c = d.lines[i].split(','); c[(n - 1) % 4] = name; d.lines[i] = c.join(','); return true;
 }
 const ioText = (d) => d.lines.join(d.eol);
+// VARNAME.DAT の書き換え。区画（///B ///I …）ごとの行数は決まっていて、名前のある変数が先頭に並び、残りは空行
+function vnOpen(text){
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n', lines = text.split(/\r?\n/), secs = {}, order = [], idx = {};
+  const tailBlank = lines.length && lines[lines.length - 1] === '' ? 1 : 0;
+  lines.forEach((l, i) => {
+    if (l.startsWith('///SHARE') || !l.startsWith('///')) return;
+    const k = l.slice(3).trim().toUpperCase();
+    if (order.length) secs[order[order.length - 1]].end = i;
+    secs[k] = { start: i + 1, end: lines.length - tailBlank, count: 0 }; order.push(k);
+  });
+  let pref = null;
+  for (const k of order) {
+    const s = secs[k]; s.count = Math.max(0, s.end - s.start); idx[k] = new Map();
+    for (let i = s.start; i < s.end; i++) {
+      const m = lines[i].match(/^(\d+)(?: ((?:\d,\d,)?)|$)/); if (!m) continue;
+      idx[k].set(+m[1], i); if (pref === null && lines[i].length > 5) pref = m[2] || '';
+    }
+  }
+  if (pref === null) pref = order.includes('S') ? '1,0,' : '';
+  return { lines, eol, secs, order, idx, pref };
+}
+const vnCount = (d, sec) => (d.secs[sec] ? d.secs[sec].count : 0);
+function vnGet(d, sec, n){
+  const at = d.idx[sec] && d.idx[sec].get(n); if (at == null) return '';
+  const m = d.lines[at].match(/^\d+ (?:\d,\d,)?(.*)$/); return m ? m[1].replace(/\s+$/, '') : '';
+}
+function vnSet(d, sec, n, name){
+  const s = d.secs[sec]; if (!s || n < 0 || n >= s.count) throw new Error('番号が範囲外です');
+  if (vnGet(d, sec, n) === name) return false;
+  const at = d.idx[sec].get(n), no = String(n).padStart(4, '0');
+  if (at != null) { const m = d.lines[at].match(/^\d+ ((?:\d,\d,)?)/); d.lines[at] = no + ' ' + (m ? m[1] : d.pref) + name; return true; }
+  if (!name) return false;
+  for (let i = s.start; i < s.end; i++) if (d.lines[i].trim() === '') { d.lines[i] = no + ' ' + d.pref + name; d.idx[sec].set(n, i); return true; }
+  throw new Error('この種類の変数名を入れる空きがありません');
+}
 const NAME_PARSERS = { 'yaskawa-ioname': parseYaskawaIoName, 'yaskawa-varname': parseYaskawaVarName };
 // ファイル名が名前ファイルなら { type, label } を返す
 function nameFileKind(fname){
@@ -2889,7 +2925,7 @@ function addProgram(fname, buf, keep){
     const isIo = nf.type.endsWith('ioname');
     for (const k of Object.keys(state.names)) if (isIo === /^(IN|OUT):/.test(k)) delete state.names[k];   // 同じ種類は置き換える
     Object.assign(state.names, map); state.nameInfo[nf.type] = { file: fname, count: n };
-    if (nf.type === 'yaskawa-ioname') ioLoad(fname, text);
+    if (NM_BY_TYPE[nf.type]) nmLoad(NM_BY_TYPE[nf.type], fname, text);
     render(); return toast(nf.label + 'を ' + n + ' 件読み込みました（' + fname + '）。' + (n ? '' : '名前が1つも入っていないファイルでした。'));
   }
   const prof = detectProfile(text, fname);
@@ -3722,128 +3758,170 @@ document.addEventListener('change', (e) => {
   fxLog(c, 'io', (k[0] === 'L' || !YX_SIGS.includes(k) ? runPad(c, k, n) : runSigLabel(c, k, n)) + ' を手で ' + x + ' にしました', null); runChanged();
 });
 
-// ---- IO名称の編集 ----
-const IO_PAGE = 128;
-state.io = null;
-state.ioView = { sec: 'IN', page: 0, q: '', named: false };
-const ioChanges = () => { const io = state.io; if (!io) return 0; let n = 0; for (const sec of ['IN', 'OUT']) for (let i = 1; i <= ioCount(io.doc, sec); i++) if (ioGet(io.doc, sec, i) !== ioGet(io.orig, sec, i)) n++; return n; };
-const ioDirty = () => !!(state.io && ioText(state.io.doc) !== state.io.saved);
-function ioLoad(fname, text, handle){
-  const doc = ioOpen(text);
-  if (!ioCount(doc, 'IN') && !ioCount(doc, 'OUT')) return toast('IONAME.DAT の形ではありません（//IN・//OUT が見つかりません）');
-  if (ioDirty() && !confirm('IO名称に、書き出していない変更があります。読み込み直すと失われます。読み込み直しますか？')) return;
-  state.io = { fname, doc, orig: ioOpen(text), saved: text, disk: text, handle: handle || null };
-  state.ioView.page = 0; if ($('#io-dlg').open) renderIo();
+// ---- 名称の編集（IONAME.DAT・VARNAME.DAT） ----
+const VN_JP = { B: 'B バイト', I: 'I 整数', D: 'D 倍長', R: 'R 実数', S: 'S 文字列', P: 'P 位置', BP: 'BP ベース', EX: 'EX 外部軸' };
+const NM = {
+  io: {
+    file: 'IONAME.DAT', type: 'yaskawa-ioname', base: 1, per: 8, page: 128, open: ioOpen, parse: parseYaskawaIoName, mine: (k) => /^(IN|OUT):/.test(k),
+    secs: (d) => ['IN', 'OUT'].filter((k) => d.secs[k]), tab: (k) => (k === 'IN' ? '入力 IN#' : '出力 OT#'), count: ioCount, get: ioGet, set: ioSet,
+    label: (k, n) => (k === 'IN' ? 'IN#(' : 'OT#(') + n + ')', ok: (d) => ioCount(d, 'IN') + ioCount(d, 'OUT') > 0, bad: 'IONAME.DAT の形ではありません（//IN・//OUT が見つかりません）'
+  },
+  var: {
+    file: 'VARNAME.DAT', type: 'yaskawa-varname', base: 0, per: 10, page: 100, open: vnOpen, parse: parseYaskawaVarName, mine: (k) => !/^(IN|OUT):/.test(k),
+    secs: (d) => d.order, tab: (k) => VN_JP[k] || k, count: vnCount, get: vnGet, set: vnSet,
+    label: (k, n) => k + String(n).padStart(3, '0'), ok: (d) => d.order.length > 0, bad: 'VARNAME.DAT の形ではありません（///B・///I などが見つかりません）'
+  }
+};
+const NM_BY_TYPE = { 'yaskawa-ioname': 'io', 'yaskawa-varname': 'var' };
+state.nm = { io: null, var: null };
+state.nmView = { kind: 'io', sec: 'IN', page: 0, q: '', named: false };
+const nmK = () => NM[state.nmView.kind], nmCur = () => state.nm[state.nmView.kind];
+const nmText = (d) => d.lines.join(d.eol);
+const nmNums = (K, d, sec) => { const a = []; for (let n = K.base; n < K.base + K.count(d, sec); n++) a.push(n); return a; };
+function nmChanges(kind){
+  const io = state.nm[kind], K = NM[kind]; if (!io) return 0; let c = 0;
+  for (const sec of K.secs(io.doc)) for (const n of nmNums(K, io.doc, sec)) if (K.get(io.doc, sec, n) !== K.get(io.orig, sec, n)) c++;
+  return c;
+}
+const nmDirty = (kind) => !!(state.nm[kind] && nmText(state.nm[kind].doc) !== state.nm[kind].saved);
+const nmAnyDirty = () => nmDirty('io') || nmDirty('var');
+function nmLoad(kind, fname, text, handle){
+  const K = NM[kind], doc = K.open(text);
+  if (!K.ok(doc)) return toast(K.bad);
+  if (nmDirty(kind) && !confirm(K.file + ' に、保存していない変更があります。読み込み直すと失われます。読み込み直しますか？')) return;
+  state.nm[kind] = { fname, doc, orig: K.open(text), saved: text, disk: text, handle: handle || null };
+  if (state.nmView.kind === kind) { state.nmView.sec = K.secs(doc)[0]; state.nmView.page = 0; if ($('#io-dlg').open) renderNm(); }
 }
 // 表の名前を、プログラムの表示にも反映する
-function ioApply(){
-  const map = parseYaskawaIoName(ioText(state.io.doc));
-  for (const k of Object.keys(state.names)) if (/^(IN|OUT):/.test(k)) delete state.names[k];
-  Object.assign(state.names, map); state.nameInfo['yaskawa-ioname'] = { file: state.io.fname, count: Object.keys(map).length };
+function nmApply(kind){
+  const K = NM[kind], io = state.nm[kind]; if (!io) return;
+  const map = K.parse(nmText(io.doc));
+  for (const k of Object.keys(state.names)) if (K.mine(k) === (kind === 'io' ? /^(IN|OUT):/.test(k) : !/^(IN|OUT):/.test(k))) delete state.names[k];
+  Object.assign(state.names, map); state.nameInfo[K.type] = { file: io.fname, count: Object.keys(map).length };
 }
-function ioList(){
-  const io = state.io, v = state.ioView, all = [], q = v.q.trim().toLowerCase();
-  for (let n = 1; n <= ioCount(io.doc, v.sec); n++) { const t = ioGet(io.doc, v.sec, n); if (q ? t.toLowerCase().includes(q) : (!v.named || t)) all.push(n); }
-  return all;
+function nmList(){
+  const v = state.nmView, K = nmK(), io = nmCur(), q = v.q.trim().toLowerCase();
+  return nmNums(K, io.doc, v.sec).filter((n) => { const t = K.get(io.doc, v.sec, n); return q ? t.toLowerCase().includes(q) : (!v.named || t); });
 }
-function renderIo(){
-  const io = state.io, v = state.ioView, grid = $('#io-grid');
-  $('#io-in').classList.toggle('on', v.sec === 'IN'); $('#io-out').classList.toggle('on', v.sec === 'OUT');
+function renderNm(){
+  const v = state.nmView, K = nmK(), io = nmCur(), grid = $('#io-grid');
+  document.querySelectorAll('[data-nmkind]').forEach((b) => b.classList.toggle('on', b.dataset.nmkind === v.kind));
+  const secs = io ? K.secs(io.doc) : [];
+  if (io && !secs.includes(v.sec)) v.sec = secs[0];
+  $('#nm-secs').innerHTML = secs.map((k) => '<button data-nmsec="' + k + '"' + (k === v.sec ? ' class="on"' : '') + '>' + esc(K.tab(k)) + '</button>').join('');
+  $('#io-jump').min = K.base;
   $('#io-save').disabled = $('#io-revert').disabled = !io;
   $('#io-write').disabled = !(io && io.handle);
-  $('#io-write').title = io && !io.handle ? '「ファイルを開く」から開いたときに使えます（Chrome・Edge）' : '開いた IONAME.DAT そのものを書き換えます';
-  if (!io) { $('#io-file').textContent = ''; $('#io-range').textContent = ''; grid.innerHTML = '<div class="note">「ファイルを開く」で、ロボット（MotoSim）の IONAME.DAT を読み込んでください。</div>'; return; }
-  const all = ioList(), pages = Math.max(1, Math.ceil(all.length / IO_PAGE));
+  $('#io-write').title = io && !io.handle ? '「ファイルを開く」から開いたときに使えます（Chrome・Edge）' : '開いた ' + K.file + ' そのものを書き換えます';
+  if (!io) { $('#io-file').textContent = ''; $('#io-range').textContent = ''; $('#io-prev').disabled = $('#io-next').disabled = true; grid.innerHTML = '<div class="note">「ファイルを開く」で、ロボット（MotoSim）の ' + K.file + ' を読み込んでください。</div>'; return; }
+  const all = nmList(), pages = Math.max(1, Math.ceil(all.length / K.page));
   v.page = Math.max(0, Math.min(v.page, pages - 1));
-  const show = all.slice(v.page * IO_PAGE, (v.page + 1) * IO_PAGE), pre = v.sec === 'IN' ? 'IN#(' : 'OT#(';
-  ioStatus();
-  $('#io-range').textContent = show.length ? ' ' + show[0] + '〜' + show[show.length - 1] + '（全 ' + ioCount(io.doc, v.sec) + '） ' : ' なし ';
+  const show = all.slice(v.page * K.page, (v.page + 1) * K.page);
+  nmStatus();
+  $('#io-range').textContent = show.length ? ' ' + show[0] + '〜' + show[show.length - 1] + '（全 ' + K.count(io.doc, v.sec) + '） ' : ' なし ';
   $('#io-prev').disabled = v.page <= 0; $('#io-next').disabled = v.page >= pages - 1;
   let h = '', blk = -1;
   for (const n of show) {
-    const b = Math.floor((n - 1) / 8); if (b !== blk) { if (blk >= 0) h += '</div>'; h += '<div class="io-blk">'; blk = b; }
-    const t = ioGet(io.doc, v.sec, n);
-    h += '<div class="io-row"><span>' + pre + n + ')</span><input data-io="' + n + '" value="' + escA(t) + '" spellcheck="false"' + (t !== ioGet(io.orig, v.sec, n) ? ' class="chg"' : '') + '></div>';
+    const b = Math.floor((n - K.base) / K.per); if (b !== blk) { if (blk >= 0) h += '</div>'; h += '<div class="io-blk">'; blk = b; }
+    const t = K.get(io.doc, v.sec, n);
+    h += '<div class="io-row"><span>' + K.label(v.sec, n) + '</span><input data-io="' + n + '" value="' + escA(t) + '" spellcheck="false"' + (t !== K.get(io.orig, v.sec, n) ? ' class="chg"' : '') + '></div>';
   }
   grid.innerHTML = h ? h + '</div>' : '<div class="note">当てはまる名前がありません。</div>';
 }
-function ioStatus(){ const c = ioChanges(); $('#io-file').textContent = state.io.fname + (c ? '　変更 ' + c + ' 件' : ''); }
-function ioFocus(n){
+function nmStatus(){ const c = nmChanges(state.nmView.kind); $('#io-file').textContent = nmCur().fname + (c ? '　変更 ' + c + ' 件' : ''); }
+function nmFocus(n){
   let el = $('#io-grid [data-io="' + n + '"]');
-  if (!el) { const k = ioList().indexOf(n); if (k < 0) return; state.ioView.page = Math.floor(k / IO_PAGE); renderIo(); el = $('#io-grid [data-io="' + n + '"]'); }
+  if (!el) { const k = nmList().indexOf(n); if (k < 0) return; state.nmView.page = Math.floor(k / nmK().page); renderNm(); el = $('#io-grid [data-io="' + n + '"]'); }
   if (el) { el.focus(); el.select(); el.scrollIntoView({ block: 'nearest' }); }
 }
-// ファイルそのものを開く／書き込む（File System Access API。使えないブラウザでは、読み込みと保存だけ）
-async function ioRead(handle){ return decodeBytes(await (await handle.getFile()).arrayBuffer()).text; }
-async function ioPick(){
-  if (!window.showOpenFilePicker) return $('#io-input').click();
-  let h; try { [h] = await window.showOpenFilePicker({ id: 'tpn-ioname', types: [{ description: 'IONAME.DAT', accept: { 'text/plain': ['.dat', '.DAT'] } }] }); }
-  catch (e) { if (e.name !== 'AbortError') $('#io-input').click(); return; }
-  try { ioLoad(h.name, await ioRead(h), h); } catch (e) { return alert('読み込めませんでした：' + e.message); }
-  if (state.io) ioApply(); renderIo();
+function nmPut(el){
+  const K = nmK(), io = nmCur(), v = state.nmView, n = +el.dataset.io, name = ioClean(el.value);
+  try { K.set(io.doc, v.sec, n, name); } catch (e) { toast(e.message); el.value = K.get(io.doc, v.sec, n); return; }
+  el.value = name; el.classList.toggle('chg', name !== K.get(io.orig, v.sec, n)); nmStatus();
 }
-async function ioWrite(){
-  const io = state.io; if (!io || !io.handle) return;
-  const text = ioText(io.doc), r = encodeText(text.replace(/\r\n/g, '\n'), 'Shift-JIS', io.doc.eol);
+// ファイルそのものを開く／書き込む（File System Access API。使えないブラウザでは、読み込みと保存だけ）
+async function nmRead(handle){ return decodeBytes(await (await handle.getFile()).arrayBuffer()).text; }
+async function nmPick(){
+  const K = nmK(), kind = state.nmView.kind;
+  if (!window.showOpenFilePicker) return $('#io-input').click();
+  let h; try { [h] = await window.showOpenFilePicker({ id: 'tpn-' + kind, types: [{ description: K.file, accept: { 'text/plain': ['.dat', '.DAT'] } }] }); }
+  catch (e) { if (e.name !== 'AbortError') $('#io-input').click(); return; }
+  try { nmLoad(kind, h.name, await nmRead(h), h); } catch (e) { return alert('読み込めませんでした：' + e.message); }
+  nmApply(kind); renderNm();
+}
+async function nmWrite(){
+  const io = nmCur(); if (!io || !io.handle) return;
+  const text = nmText(io.doc), r = encodeText(text.replace(/\r\n/g, '\n'), 'Shift-JIS', io.doc.eol);
   if (r.bad.length && !confirm('文字コードにない文字「' + r.bad.join('') + '」は ? になります。書き込みますか？')) return;
   try {
-    const now = await ioRead(io.handle);
+    const now = await nmRead(io.handle);
     if (now !== io.disk) { if (!confirm(io.fname + ' は、開いた後に別の所で書き換えられています。この表の内容で上書きすると、その変更は失われます。上書きしますか？')) return; }
-    else if (!confirm(io.fname + ' を上書きします（名前の変更 ' + ioChanges() + ' 件）。よいですか？')) return;
+    else if (!confirm(io.fname + ' を上書きします（名前の変更 ' + nmChanges(state.nmView.kind) + ' 件）。よいですか？')) return;
     const w = await io.handle.createWritable(); await w.write(r.bytes); await w.close();
-    io.disk = await ioRead(io.handle); io.saved = text;
+    io.disk = await nmRead(io.handle); io.saved = text;
     toast(io.fname + ' に書き込みました');
   } catch (e) { alert('書き込めませんでした：' + e.message + '\n（読み取り専用や、他のソフトが使用中でないか確認してください）'); }
 }
-function ioPut(el){
-  const io = state.io, v = state.ioView, n = +el.dataset.io, name = ioClean(el.value);
-  el.value = name; ioSet(io.doc, v.sec, n, name); el.classList.toggle('chg', name !== ioGet(io.orig, v.sec, n)); ioStatus();
-}
 (function(){
   const dlg = $('#io-dlg');
-  $('#io-open').addEventListener('click', () => { renderIo(); dlg.showModal(); });
+  $('#io-open').addEventListener('click', () => { renderNm(); dlg.showModal(); });
   $('#io-close').addEventListener('click', () => dlg.close());
-  dlg.addEventListener('close', () => { if (state.io) { ioApply(); render(); if (ioDirty()) toast('IO名称はまだ保存していません（「IO名称」を開くと続きから）'); } });
-  $('#io-load').addEventListener('click', ioPick);
-  $('#io-write').addEventListener('click', ioWrite);
-  $('#io-input').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; ioLoad(f.name, decodeBytes(await f.arrayBuffer()).text); if (state.io) ioApply(); renderIo(); });
-  $('#io-revert').addEventListener('click', () => { if (!state.io || !ioChanges() || !confirm('名前の変更をすべて取り消して、開いた時の状態に戻しますか？')) return; state.io.doc = ioOpen(ioText(state.io.orig)); renderIo(); });
+  dlg.addEventListener('close', () => {
+    for (const k of ['io', 'var']) if (state.nm[k]) nmApply(k);
+    render(); if (nmAnyDirty()) toast('名称はまだ保存していません（「IO・変数名」を開くと続きから）');
+  });
+  $('#io-load').addEventListener('click', nmPick);
+  $('#io-write').addEventListener('click', nmWrite);
+  $('#io-input').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const kind = state.nmView.kind; nmLoad(kind, f.name, decodeBytes(await f.arrayBuffer()).text); if (state.nm[kind]) nmApply(kind); renderNm();
+  });
+  $('#io-revert').addEventListener('click', () => {
+    const io = nmCur(); if (!io || !nmChanges(state.nmView.kind) || !confirm('名前の変更をすべて取り消して、開いた時の状態に戻しますか？')) return;
+    io.doc = nmK().open(nmText(io.orig)); renderNm();
+  });
   $('#io-save').addEventListener('click', () => {
-    const io = state.io; if (!io) return;
-    const text = ioText(io.doc), r = encodeText(text.replace(/\r\n/g, '\n'), 'Shift-JIS', io.doc.eol);
+    const io = nmCur(); if (!io) return;
+    const text = nmText(io.doc), r = encodeText(text.replace(/\r\n/g, '\n'), 'Shift-JIS', io.doc.eol);
     downloadBytes(io.fname, r.bytes); io.saved = text;
     alert(io.fname + ' を書き出しました（Shift-JIS）。' + (r.bad.length ? '\n文字コードにない文字「' + r.bad.join('') + '」は ? にしました。' : '') + '\nダウンロード先に同じ名前があると「(1)」が付くので、読み込む前にファイル名を確認してください。');
   });
-  document.querySelectorAll('[data-iosec]').forEach((b) => b.addEventListener('click', () => { state.ioView.sec = b.dataset.iosec; state.ioView.page = 0; renderIo(); }));
-  $('#io-prev').addEventListener('click', () => { state.ioView.page--; renderIo(); $('#io-grid').scrollTop = 0; });
-  $('#io-next').addEventListener('click', () => { state.ioView.page++; renderIo(); $('#io-grid').scrollTop = 0; });
-  $('#io-q').addEventListener('input', (e) => { state.ioView.q = e.target.value; state.ioView.page = 0; if (state.io) renderIo(); });
-  $('#io-named').addEventListener('change', (e) => { state.ioView.named = e.target.checked; state.ioView.page = 0; if (state.io) renderIo(); });
+  dlg.addEventListener('click', (e) => {
+    const t = e.target;
+    if (t.dataset.nmkind) { const v = state.nmView; v.kind = t.dataset.nmkind; v.page = 0; v.q = ''; v.named = false; $('#io-q').value = ''; $('#io-named').checked = false; const io = nmCur(); v.sec = io ? nmK().secs(io.doc)[0] : ''; renderNm(); }
+    else if (t.dataset.nmsec) { state.nmView.sec = t.dataset.nmsec; state.nmView.page = 0; renderNm(); }
+  });
+  $('#io-prev').addEventListener('click', () => { state.nmView.page--; renderNm(); $('#io-grid').scrollTop = 0; });
+  $('#io-next').addEventListener('click', () => { state.nmView.page++; renderNm(); $('#io-grid').scrollTop = 0; });
+  $('#io-q').addEventListener('input', (e) => { state.nmView.q = e.target.value; state.nmView.page = 0; if (nmCur()) renderNm(); });
+  $('#io-named').addEventListener('change', (e) => { state.nmView.named = e.target.checked; state.nmView.page = 0; if (nmCur()) renderNm(); });
   $('#io-jump').addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !state.io) return; e.preventDefault();
-    const n = Math.max(1, Math.min(ioCount(state.io.doc, state.ioView.sec), Math.round(+e.target.value) || 1));
-    state.ioView.q = ''; $('#io-q').value = ''; state.ioView.named = false; $('#io-named').checked = false; renderIo(); ioFocus(n);
+    if (e.key !== 'Enter' || !nmCur()) return; e.preventDefault();
+    const K = nmK(), c = K.count(nmCur().doc, state.nmView.sec), n = Math.max(K.base, Math.min(K.base + c - 1, Math.round(+e.target.value) || K.base));
+    state.nmView.q = ''; $('#io-q').value = ''; state.nmView.named = false; $('#io-named').checked = false; renderNm(); nmFocus(n);
   });
   const grid = $('#io-grid');
-  grid.addEventListener('change', (e) => { if (e.target.dataset.io) ioPut(e.target); });
+  grid.addEventListener('change', (e) => { if (e.target.dataset.io) nmPut(e.target); });
   grid.addEventListener('keydown', (e) => {
-    const n = +(e.target.dataset.io || 0); if (!n || e.isComposing || (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
-    e.preventDefault(); ioPut(e.target);
+    const n = e.target.dataset.io == null ? NaN : +e.target.dataset.io; if (isNaN(n) || e.isComposing || (e.key !== 'Enter' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    e.preventDefault(); nmPut(e.target);
     const list = [...grid.querySelectorAll('[data-io]')].map((x) => +x.dataset.io), next = list[list.indexOf(n) + (e.key === 'ArrowUp' ? -1 : 1)];
-    if (next) ioFocus(next);
+    if (next != null) nmFocus(next);
   });
   // Excel などの縦1列の貼り付け：その番号から下へ順に入れる
   grid.addEventListener('paste', (e) => {
-    const n = +(e.target.dataset.io || 0), t = (e.clipboardData || window.clipboardData).getData('text');
-    if (!n || !/[\n\t]/.test(t)) return;
+    if (e.target.dataset.io == null) return;
+    const n = +e.target.dataset.io, t = (e.clipboardData || window.clipboardData).getData('text');
+    if (!/[\n\t]/.test(t)) return;
     e.preventDefault();
+    const K = nmK(), io = nmCur(), sec = state.nmView.sec, max = K.base + K.count(io.doc, sec) - 1;
     const rows = t.replace(/\r/g, '').replace(/\n$/, '').split('\n').map((l) => ioClean(l.split('\t')[0]));
-    const sec = state.ioView.sec, max = ioCount(state.io.doc, sec), over = rows.filter((x, i) => ioGet(state.io.doc, sec, n + i) && ioGet(state.io.doc, sec, n + i) !== x).length;
+    const over = rows.filter((x, i) => n + i <= max && K.get(io.doc, sec, n + i) && K.get(io.doc, sec, n + i) !== x).length;
     if (over && !confirm(rows.length + ' 件を貼り付けます。名前が入っている ' + over + ' 件が書き換わります。よいですか？')) return;
-    let k = 0; rows.forEach((x, i) => { if (n + i <= max) { ioSet(state.io.doc, sec, n + i, x); k++; } });
-    renderIo(); toast((sec === 'IN' ? 'IN#' : 'OT#') + n + ' から ' + k + ' 件を貼り付けました');
+    let k = 0, skip = 0; rows.forEach((x, i) => { if (n + i > max) return; try { K.set(io.doc, sec, n + i, x); k++; } catch (err) { skip++; } });
+    renderNm(); toast(K.label(sec, n) + ' から ' + k + ' 件を貼り付けました' + (skip ? '（空きがなくて入れられなかった ' + skip + ' 件あり）' : ''));
   });
-  window.addEventListener('beforeunload', (e) => { if (ioDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (nmAnyDirty()) { e.preventDefault(); e.returnValue = ''; } });
 })();
 
 const SAMPLE_FLOW = { format: 'tpn-flow/1', name: 'PICK_DEMO', source: { app: 'sample', vendorHint: 'fanuc' }, steps: [
