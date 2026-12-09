@@ -2946,7 +2946,7 @@ function tpStmt(b, ctx){
 function tpFmt3(v){
   if (v === 0) return '0.000';
   const A = Math.abs(v);
-  if (A < 1) return (v < 0 ? '-' : '') + A.toFixed(4).slice(1, -1);   // 1 未満は 4 桁にしてから末尾を落とす（先頭の 0 も落ちる）
+  if (A < 1 && A.toFixed(4)[0] === '0') return (v < 0 ? '-' : '') + A.toFixed(4).slice(1, -1);   // 1 未満は 4 桁にしてから末尾を落とす（先頭の 0 も落ちる）
   const a = Math.round(A * 1000), i = Math.floor(a / 1000), f = String(a % 1000).padStart(3, '0');
   return (v < 0 ? '-' : '') + i + '.' + f;
 }
@@ -2965,12 +2965,13 @@ function tpPosRec(r, sj){
   }
   for (let o = 4 + base; o + 4 <= 4 + glen; o += 4) out.ext.push(dv.getFloat32(o, false));
   let c = 4 + glen, e = c; while (e < r.length && r[e] !== 0) e++;
-  out.comment = e > c ? sj.decode(r.subarray(c, e)) : '';
+  out.comment = e > c ? sj.decode(r.subarray(c, e)) : ''; out.hasComment = r[3] !== 0 || out.comment !== '';
+  if (vals.some((x) => x !== x)) out.empty = true;   // 未教示（コメントだけ付いている）
   return out;
 }
 function tpPosText(p){
   const pad = (s) => s.padStart(9), T = '\t', N = '\r\n';
-  let h = 'ｲﾁ[' + p.idx + (p.comment ? ':"' + p.comment + '"' : '') + ']{' + N + '   GP1:' + N;
+  let h = 'ｲﾁ[' + p.idx + (p.hasComment || p.comment ? ':"' + (p.comment || '') + '"' : '') + ']{' + N + '   GP1:' + N;
   if (p.empty) return h + T + "UF : F, UT : F," + T + T + "ｹｲﾀｲ : 'N D B, 0, 0, 0'," + N + T + 'X = ********  mm,' + T + 'Y = ********  mm,' + T + 'Z = ********  mm,' + N + T + 'W = ******** deg,' + T + 'P = ******** deg,' + T + 'R = ******** deg' + N + '};' + N;
   const v = p.vals, e = p.ext.map((x, i) => (i ? T : '') + 'E' + (i + 1) + '= ' + pad(tpFmt3(x)).replace(/^/, '') + '  mm').join(',' + T);
   h += T + 'UF : ' + p.uf + ', UT : ' + p.ut + ',' + T + (p.joint ? N : T + "ｹｲﾀｲ : '" + p.cfg + "'," + N);
@@ -3780,6 +3781,7 @@ function jobNameIssue(p){
   return base && base !== p.name ? 'ファイル名「' + base + '」と、ジョブの中の名前（//NAME）「' + p.name + '」が違います。このままだと、MotoSim・コントローラに読み込めません。ファイル名を「' + p.name + '」に合わせるか、中の名前を直してください。' : '';
 }
 function exportEdited(p, which){
+  if (p && p.fromTp) return toast('「' + p.fromTp + '」はバイナリの .TP から変換した表示用のテキストです。書き出しはできません（実機に入れるなら、元の .TP か、実機で保存した .LS を使ってください）。');
   let r; try { r = serializeProgram(p, state.progs); } catch (e) { return toast('書き出せません：' + e.message); }
   const enc = p.encoding || 'Shift-JIS', eol = p.eol || '\r\n', bad = [];
   const one = (fname, text) => { const q = encodeText(text, enc, eol); q.bad.forEach((c) => { if (!bad.includes(c)) bad.push(c); }); downloadBytes(fname, q.bytes); };
@@ -4257,7 +4259,7 @@ async function addTp(fname, buf){
   let r = null; try { r = tpToLs(new Uint8Array(buf), { names }); } catch (e) { r = null; }
   if (!r) return toast(fname + ' は読めませんでした（FANUC の .TP ではないか、形式が違います）。');
   const out = new TextEncoder().encode(r.text);   // UTF-8
-  addProgram(fname.replace(/\.tp$/i, '.ls'), out.buffer);
+  const p = addProgram(fname.replace(/\.tp$/i, '.ls'), out.buffer); if (p) p.fromTp = fname;   // .TP から変換したもの＝書き出し不可の印
   toast(fname + ' を読み込みました（バイナリ → テキストに変換）。' + (r.warnings.length ? '読めない命令が ' + r.warnings.length + ' 件あります（コメント行 !(読めない命令…) で表示）。' : ''));
 }
 function vrIsFile(name){ return /\.(vr|io)$/i.test(name || ''); }
