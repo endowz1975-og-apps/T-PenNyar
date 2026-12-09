@@ -237,6 +237,14 @@
 .io-row input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--border);border-radius:4px;color:var(--text);font:13px var(--mono);padding:2px 5px}
 .io-row input.chg{border-color:var(--accent);color:var(--accent)}
 #io-help{margin:0}
+#vr-dlg{width:min(1000px,96vw);height:min(760px,92vh);padding:12px 14px;overflow:hidden}
+#vr-dlg[open]{display:flex;flex-direction:column;gap:8px}
+#vr-body{flex:1;min-height:0;overflow:auto}
+.vrt{border-collapse:collapse;width:100%;font:13px var(--mono)}
+.vrt th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:3px 8px;border-bottom:1px solid var(--border);font-weight:600;color:var(--text-dim)}
+.vrt td{padding:2px 8px;border-bottom:1px solid var(--border)}
+.vrt td.n{color:var(--text-dim);white-space:nowrap}.vrt td.t{color:var(--text-dim);font-size:12px;white-space:nowrap}.vrt td.v{text-align:right;white-space:nowrap}
+.vrt tr:hover td{background:var(--surface-3)}
 #nm-secs{flex-wrap:wrap}
 .fbar{display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--surface-2);border-bottom:1px solid var(--border)}
 .fbar input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--accent);border-radius:5px;color:var(--text);padding:3px 6px;font:13px var(--mono)}
@@ -261,6 +269,7 @@
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
   <input type="file" id="cmp-file" hidden>
   <button class="btn" id="io-open" title="安川の IONAME.DAT（入出力の名称）・VARNAME.DAT（変数の名前）を、番号の表で編集します">IO・変数名</button>
+  <button class="btn" id="vr-open" title="FANUC の数値レジスタ（numreg.vr）・位置レジスタ（posreg.vr）を、一覧表で見ます">レジスタ一覧</button>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
@@ -298,6 +307,23 @@
   </div>
   <div id="io-grid"></div>
   <div class="note" id="io-help">名前は半角16文字（全角8文字）まで。Excel の縦1列をコピーして欄に貼り付けると、その番号から下へ順に入ります（空のセルは名前を消します）。Enter で次の番号へ。</div>
+</dialog>
+
+<dialog id="vr-dlg">
+  <div class="io-top">
+    <h3>レジスタ一覧（FANUC）</h3><span class="seg"><button data-vrkind="num">数値レジスタ R[ ]</button><button data-vrkind="pos">位置レジスタ PR[ ]</button></span><span class="note" id="vr-file"></span><span class="sp"></span>
+    <button class="btn sm" id="vr-load">ファイルを開く</button>
+    <button class="btn sm" id="vr-csv" title="いま表示している行を CSV（Excel で開けます）で保存します">CSV に保存</button>
+    <button class="btn sm" id="vr-close">閉じる</button>
+    <input type="file" id="vr-input" accept=".vr,.VR" multiple hidden>
+  </div>
+  <div class="io-bar">
+    <input type="search" id="vr-q" placeholder="コメントか番号で探す" spellcheck="false">
+    <label><input type="checkbox" id="vr-used" checked> 使っている所だけ（コメントか値がある行）</label>
+    <span class="sp"></span><span class="note" id="vr-cnt" style="margin:0"></span>
+  </div>
+  <div id="vr-body"></div>
+  <div class="note" id="vr-help" style="margin:0">numreg.vr・posreg.vr は、実機のバックアップ（全ファイル保存）に入っています。見るだけで、書き換えはできません。各軸の値は度、直交の値は mm・度です。</div>
 </dialog>
 
 <dialog id="neko-dlg">
@@ -2647,6 +2673,51 @@ function yxStep(ctx){
   if (ctx.range && ctx.status === 'ready' && ctx.frames.length === 1 && (top.pc > ctx.range.to || top.pc < ctx.range.from)) { ctx.status = 'ended'; fxLog(ctx, 'end', '指定した範囲（' + (ctx.range.from + ctx.base) + '〜' + (ctx.range.to + ctx.base) + '）を実行しました', null); }
   return true;
 }
+// ---- FANUC .VR（数値レジスタ NUMREG・位置レジスタ POSREG）の読み取り ----
+// 先頭 8 バイトの後ろが LZSS（窓 4096・最大一致 18・最短 3・書き込み位置の初期値 4078・窓の初期値 0）。展開後は固定長のレコードが並ぶ
+function vrLzss(b, start){
+  const N = 4096, F = 18, buf = new Uint8Array(N), out = []; let r = N - F, i = start;
+  while (i < b.length) {
+    let flags = b[i++];
+    for (let k = 0; k < 8 && i < b.length; k++, flags >>= 1) {
+      if (flags & 1) { const c = b[i++]; out.push(c); buf[r] = c; r = (r + 1) & (N - 1); }
+      else {
+        if (i + 1 >= b.length) break;
+        const b1 = b[i++], b2 = b[i++], pos = b1 | ((b2 & 0xF0) << 4), len = (b2 & 0x0F) + 3;
+        for (let j = 0; j < len; j++) { const c = buf[(pos + j) & (N - 1)]; out.push(c); buf[r] = c; r = (r + 1) & (N - 1); }
+      }
+    }
+  }
+  return new Uint8Array(out);
+}
+// 戻り値：{ kind: 'num' | 'pos', rows } ／ 読めない・対応しない種類は null
+function vrParse(u8){
+  if (!u8 || u8.length < 16 || u8[0] !== 0xfe || u8[1] !== 0xef) return null;
+  const o = vrLzss(u8, 8), dv = new DataView(o.buffer);
+  const find = (s) => { const n = Math.min(o.length, 240) - s.length; outer: for (let i = 0; i <= n; i++) { for (let j = 0; j < s.length; j++) if (o[i + j] !== s.charCodeAt(j)) continue outer; return i; } return -1; };
+  let kind = 'num', h = find('$NUMREG');
+  if (h < 0) { kind = 'pos'; h = find('$POSREG'); }
+  if (h < 0) return null;
+  const sizes = kind === 'num' ? [28] : [92, 88];   // 位置レジスタは古い版が 88 バイト（コメント無し・値の位置が 4 つ手前）
+  let s = -1, size = 0; for (let k = h + 7; k < h + 28 && k < o.length && s < 0; k++) if (o[k - 1] === 0 && sizes.indexOf(o[k]) >= 0) { s = k; size = o[k]; }
+  if (s < 3) return null;
+  const count = Math.min((o[s - 3] << 8) | o[s - 2], Math.floor((o.length - s) / size));
+  if (count <= 0) return null;
+  const sj = new TextDecoder('shift_jis'), rows = [];
+  const comment = (a, z) => { let e = a; while (e < z && o[e] !== 0) e++; return sj.decode(o.subarray(a, e)).replace(/\s+$/, ''); };   // 文字列は 0 で終わり。その後ろは古い文字の残り
+  for (let i = 0; i < count; i++) {
+    const r = s + i * size;
+    if (kind === 'num') {
+      const t = o[r + 18], real = t === 3;
+      rows.push({ n: i + 1, comment: comment(r + 1, r + 17), type: real ? 'REAL' : 'INTEGER', value: real ? dv.getFloat32(r + 21, false) : dv.getInt32(r + 21, false) });
+    } else {
+      const old = size === 88, v0 = r + (old ? 25 : 29), has = dv.getUint32(v0, false) !== 0x7fffffff, joint = o[r + 21] === (old ? 0x1c : 0x20);
+      const vals = []; for (let j = 0; j < 6; j++) { const v = dv.getFloat32(v0 + 4 * j, false); vals.push(joint ? v * 180 / Math.PI : v); }
+      rows.push({ n: i + 1, comment: old ? '' : comment(r + 1, r + 17), type: joint ? 'JOINT' : 'XYZWPR', has, vals: has ? vals : null });
+    }
+  }
+  return { kind, rows };
+}
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -3003,7 +3074,7 @@ function flowCard(p){
     (p.warnings && p.warnings.length ? '<div class="card"><h2>書き換えの注意（' + p.warnings.length + '件）</h2><ul style="margin:4px 0 0 16px;padding:0;font-size:12px;color:var(--text-dim)">' + p.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '');
 }
 
-async function handleFiles(files){ for (const f of files) addProgram(f.name, await f.arrayBuffer()); }
+async function handleFiles(files){ let vr = false; for (const f of files) { if (vrIsFile(f.name)) { vr = vrLoad(f.name, await f.arrayBuffer()) || vr; } else addProgram(f.name, await f.arrayBuffer()); } if (vr) window.vrOpenDialog(); }
 
 // ---- メーカー設定 ----
 let editingId = null;
@@ -3862,6 +3933,62 @@ async function nmWrite(){
     toast(io.fname + ' に書き込みました');
   } catch (e) { alert('書き込めませんでした：' + e.message + '\n（読み取り専用や、他のソフトが使用中でないか確認してください）'); }
 }
+// ---- FANUC レジスタ一覧（.VR の NUMREG / POSREG） ----
+const $$ = (s) => [...document.querySelectorAll(s)];
+state.vr = { num: null, pos: null, kind: 'num', q: '', used: true };
+function vrIsFile(name){ return /\.vr$/i.test(name || ''); }
+function vrLoad(fname, buf){
+  const r = vrParse(new Uint8Array(buf));
+  if (!r) { toast(fname + ' は、数値レジスタ・位置レジスタの .VR として読めませんでした（他の種類の .VR には対応していません）'); return false; }
+  state.vr[r.kind] = { fname, rows: r.rows }; state.vr.kind = r.kind; return true;
+}
+const vrNum = (v) => (Number.isInteger(v) ? String(v) : String(+v.toPrecision(7)));
+const vrPos = (v) => (Math.abs(v) < 5e-4 ? '0' : v.toFixed(3));
+function vrUsed(kind, x){ return kind === 'num' ? (x.comment !== '' || x.value !== 0) : (x.comment !== '' || x.has); }
+function vrFiltered(){
+  const d = state.vr[state.vr.kind]; if (!d) return [];
+  const q = state.vr.q.trim().toLowerCase();
+  return d.rows.filter((x) => (!state.vr.used || vrUsed(state.vr.kind, x)) && (!q || String(x.n) === q || x.comment.toLowerCase().indexOf(q) >= 0));
+}
+function renderVr(){
+  const K = state.vr.kind, d = state.vr[K];
+  for (const b of $$('#vr-dlg [data-vrkind]')) b.classList.toggle('on', b.dataset.vrkind === K);
+  $('#vr-file').textContent = d ? d.fname + '（' + d.rows.length + '件）' : '（まだ開いていません。numreg.vr か posreg.vr を選ぶか、画面にドロップしてください）';
+  const rows = vrFiltered();
+  $('#vr-cnt').textContent = d ? rows.length + ' 件を表示' : '';
+  if (!d) { $('#vr-body').innerHTML = ''; return; }
+  const pre = K === 'num' ? 'R' : 'PR';
+  let h = '<table class="vrt"><thead><tr><th>' + pre + '</th><th>コメント</th><th>種類</th>' +
+    (K === 'num' ? '<th>値</th>' : '<th>X / J1</th><th>Y / J2</th><th>Z / J3</th><th>W / J4</th><th>P / J5</th><th>R / J6</th>') + '</tr></thead><tbody>';
+  for (const x of rows) {
+    h += '<tr><td class="n">' + pre + '[' + x.n + ']</td><td>' + esc(x.comment) + '</td><td class="t">' + (K === 'num' ? (x.type === 'REAL' ? '実数' : '整数') : (x.has ? (x.type === 'JOINT' ? '各軸' : '直交') : '未教示')) + '</td>';
+    h += K === 'num' ? '<td class="v">' + vrNum(x.value) + '</td>' : (x.has ? x.vals.map((v) => '<td class="v">' + vrPos(v) + '</td>').join('') : '<td class="v" colspan="6">―</td>');
+    h += '</tr>';
+  }
+  $('#vr-body').innerHTML = h + '</tbody></table>';
+}
+function vrCsv(){
+  const K = state.vr.kind, d = state.vr[K]; if (!d) return;
+  const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
+  const out = [K === 'num' ? ['番号', 'コメント', '種類', '値'] : ['番号', 'コメント', '種類', '値あり', 'X/J1', 'Y/J2', 'Z/J3', 'W/J4', 'P/J5', 'R/J6']];
+  for (const x of vrFiltered()) out.push(K === 'num' ? [x.n, x.comment, x.type, vrNum(x.value)] : [x.n, x.comment, x.type, x.has ? 'True' : 'False'].concat(x.has ? x.vals.map(vrPos) : ['', '', '', '', '', '']));
+  const text = '﻿' + out.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
+  downloadBytes(d.fname.replace(/\.vr$/i, '') + '.csv', new TextEncoder().encode(text));
+}
+(function(){
+  const dlg = $('#vr-dlg');
+  const open = () => { renderVr(); if (!dlg.open) dlg.showModal(); };
+  window.vrOpenDialog = open;
+  $('#vr-open').addEventListener('click', open);
+  $('#vr-close').addEventListener('click', () => dlg.close());
+  $('#vr-load').addEventListener('click', () => $('#vr-input').click());
+  $('#vr-input').addEventListener('change', async (e) => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) vrLoad(f.name, await f.arrayBuffer()); open(); });
+  for (const b of $$('#vr-dlg [data-vrkind]')) b.addEventListener('click', () => { state.vr.kind = b.dataset.vrkind; renderVr(); });
+  $('#vr-q').addEventListener('input', (e) => { state.vr.q = e.target.value; renderVr(); });
+  $('#vr-used').addEventListener('change', (e) => { state.vr.used = e.target.checked; renderVr(); });
+  $('#vr-csv').addEventListener('click', vrCsv);
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+})();
 (function(){
   const dlg = $('#io-dlg');
   $('#io-open').addEventListener('click', () => { renderNm(); dlg.showModal(); });
