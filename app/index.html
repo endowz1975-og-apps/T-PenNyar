@@ -237,6 +237,17 @@
 .io-row input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--border);border-radius:4px;color:var(--text);font:13px var(--mono);padding:2px 5px}
 .io-row input.chg{border-color:var(--accent);color:var(--accent)}
 #io-help{margin:0}
+.fbar{display:flex;gap:6px;align-items:center;padding:4px 8px;background:var(--surface-2);border-bottom:1px solid var(--border)}
+.fbar input{flex:1;min-width:0;background:#0F1318;border:1px solid var(--accent);border-radius:5px;color:var(--text);padding:3px 6px;font:13px var(--mono)}
+.fcnt{font-size:12px;color:var(--text-dim);min-width:72px;text-align:right}
+#rows mark{background:#FFB300;color:#1A1204;border-radius:2px}
+.row.sel mark{color:#1A1204 !important}
+.fres{max-height:42vh;overflow:auto}
+.fh{display:flex;gap:6px;padding:2px 4px;cursor:pointer;font:12px var(--mono);border-radius:4px}
+.fh:hover{background:var(--surface-3)} .fh.on{outline:1px solid var(--accent)}
+.fh b{color:var(--accent);font-weight:600;flex:none;max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fh i{font-style:normal;color:var(--text-dim);flex:none}
+.fh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 
 <header>
@@ -2628,8 +2639,14 @@ function renderOpts(){
     o.choices.map((ch) => '<button data-v="' + esc(ch.v) + '"' + (optVal(p.prof, o, state.opts) === ch.v ? ' class="on"' : '') + '>' + esc(ch.label) + '</button>').join('') + '</span></label>').join('');
 }
 
+function rowsHtml(p, fx){
+  const mk = state.find && state.find.map;
+  return p.lines.map((ln, i) => detMark(p, ln, rowHtml(p, ln, i, i === state.sel, fx, mk && mk.get(i)))).join('') +
+    (p.struct === 'fanuc-ls' ? '<div class="endrow" title="ペンダントが最後に出す表示です（ファイルには書かれていません）">' + (fanucIsJp(p) ? '[ｼｭｳﾘｮｳ]' : '[End]') + '</div>' : '');
+}
 function renderScreen(){
   const p = curProg(), scr = $('#screen');
+  const fqa = document.activeElement && document.activeElement.id === 'fq' ? document.activeElement : null, fqPos = fqa ? [fqa.selectionStart, fqa.selectionEnd] : null;
   $('#cmp-open').classList.toggle('on', !!state.cmp); $('#run-open').classList.toggle('on', !!state.run);
   if (state.cmp) return renderCompare();
   if (state.run) return renderRun();
@@ -2639,14 +2656,16 @@ function renderScreen(){
     return;
   }
   const fx = curFx();
+  if (state.find.open) findCompute();
   scr.className = [p.prof.skin || 'plain'].concat(fx.cls).join(' ');
   const unit = fx.speed ? '　V: ' + (p.prof.options.flatMap((o) => o.choices).find((c) => c.speed === fx.speed) || {}).label : '';
   scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' + editBarHtml(p) +
-    '<div id="rows" tabindex="0">' + p.lines.map((ln, i) => detMark(p, ln, rowHtml(p, ln, i, i === state.sel, fx))).join('') +
-    (p.struct === 'fanuc-ls' ? '<div class="endrow" title="ペンダントが最後に出す表示です（ファイルには書かれていません）">' + (fanucIsJp(p) ? '[ｼｭｳﾘｮｳ]' : '[End]') + '</div>' : '') + '</div>' +
-    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + esc(unit) + '</div>';
+    findBarHtml() + '<div id="rows" tabindex="0">' + rowsHtml(p, fx) + '</div>' +
+    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + '　Ctrl+F：検索' + esc(unit) + '</div>';
   setSel(state.sel, true);
-  if (state.lineEdit) { const el = $('#edl-in'); if (el) { el.focus(); el.select(); } } else $('#rows').focus({ preventScroll: true });
+  if (state.lineEdit) { const el = $('#edl-in'); if (el) { el.focus(); el.select(); } }
+  else if (fqPos && $('#fq')) { const q = $('#fq'); q.focus(); q.setSelectionRange(fqPos[0], fqPos[1]); }
+  else $('#rows').focus({ preventScroll: true });
 }
 
 const hasDetail = (p, ln) => EDITABLE(p) && p.struct === 'yaskawa-jbi' && /^(CALL|JUMP)\s/.test(ln.text.trim());
@@ -2665,6 +2684,86 @@ function applyDetail(){
   const text = yxDetail().build(v);
   if (text !== d.line.text.trim()) { edGuard(p); editSetText(p, d.i, text); }
   state.sel = d.i; pal.item = null; pal.open = d.was; afterEdit(); toast(text);
+}
+// ---- 検索（Ctrl+F）：このプログラムの中／開いている全部 ----
+state.find = { open: false, q: '', all: false, k: -1, hits: [], map: null };
+const findLow = (s) => String(s).toLowerCase();
+function findCompute(){
+  const f = state.find, q = findLow(f.q.trim()); f.hits = []; f.map = null;
+  if (!f.open || !q) return;
+  const fx = curFx(), cur = curProg();
+  const list = f.all ? state.progs.map((p, pi) => [p, pi]) : (cur ? [[cur, state.cur]] : []);
+  for (const [p, pi] of list) {
+    if (!p) continue;
+    for (let i = 0; i < p.lines.length && f.hits.length < 3000; i++) {
+      const ln = p.lines[i], t = findLow(dispText(p, ln, fx)), raw = findLow(ln.text);
+      if (!t.includes(q) && !raw.includes(q)) continue;
+      const r = []; let at = 0; while ((at = t.indexOf(q, at)) >= 0) { r.push([at, at + q.length]); at += q.length; }
+      f.hits.push({ pi, i, r });
+    }
+  }
+  f.map = new Map(); f.hits.forEach((h) => { if (h.pi === state.cur && h.r.length) f.map.set(h.i, h.r); });
+}
+function findBarHtml(){
+  const f = state.find; if (!f.open) return '';
+  return '<div class="fbar"><input id="fq" type="search" placeholder="検索（Ctrl+F）" value="' + escA(f.q) + '" spellcheck="false" autocomplete="off">' +
+    '<span class="seg"><button data-fs="cur"' + (f.all ? '' : ' class="on"') + '>このプログラム</button><button data-fs="all"' + (f.all ? ' class="on"' : '') + '>開いている全部</button></span>' +
+    '<span id="fcnt" class="fcnt">' + findCountText() + '</span><button class="tb-b" data-fgo="-1" title="前へ（Shift+Enter）">▲</button><button class="tb-b" data-fgo="1" title="次へ（Enter）">▼</button><button class="tb-b" data-fgo="close" title="閉じる（Esc）">×</button></div>';
+}
+function findCountText(){
+  const f = state.find; if (!f.q.trim()) return '';
+  return f.hits.length ? (f.k >= 0 ? f.k + 1 : '-') + ' / ' + f.hits.length + (f.hits.length >= 3000 ? '＋' : '') + ' 件' : '見つかりません';
+}
+function findCard(){
+  const f = state.find; if (!f.open || !f.all || !f.q.trim() || !f.hits.length) return '';
+  const progs = new Set(f.hits.map((h) => h.pi)).size;
+  return '<div class="card"><h2>検索結果　' + f.hits.length + ' 件（' + progs + ' 本）</h2><div class="fres">' + f.hits.slice(0, 300).map((h, k) => {
+    const p = state.progs[h.pi], ln = p.lines[h.i];
+    return '<div class="fh' + (k === f.k ? ' on' : '') + '" data-fhit="' + k + '"><b>' + esc(p.name || p.fname) + '</b><i>' + ln.no + '</i><span>' + esc(ln.text.trim().slice(0, 70)) + '</span></div>';
+  }).join('') + (f.hits.length > 300 ? '<div class="note">先頭の 300 件だけ表示しています。</div>' : '') + '</div></div>';
+}
+function findUpdateRows(){
+  const p = curProg(), rows = $('#rows'); if (!p || !rows) return;
+  rows.innerHTML = rowsHtml(p, curFx());
+  const c = $('#fcnt'); if (c) c.textContent = findCountText();
+}
+function findShow(k){
+  const f = state.find, h = f.hits[k]; if (!h) return;
+  f.k = k;
+  if (h.pi !== state.cur) { state.cur = h.pi; state.back = []; state.sel = h.i; render(); }
+  else { setSel(h.i, true); const c = $('#fcnt'); if (c) c.textContent = findCountText(); }
+  const side = $('#side'); const on = side && side.querySelector('.fh.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+}
+function findGo(d){
+  const f = state.find, n = f.hits.length; if (!n) return;
+  findShow(f.k < 0 ? (d > 0 ? 0 : n - 1) : (f.k + d + n) % n);
+}
+function findRun(){
+  const f = state.find; findCompute();
+  const sel = state.sel, k = f.hits.findIndex((h) => h.pi === state.cur && h.i >= sel);
+  f.k = f.hits.length ? (k >= 0 ? k : 0) : -1;
+  findUpdateRows();
+  if (f.k >= 0) findShow(f.k); else renderSide();
+}
+function findOpen(){
+  state.find.open = true; renderScreen(); renderSide();
+  const q = $('#fq'); if (q) { q.focus(); q.select(); }
+}
+function findClose(){
+  const f = state.find; f.open = false; f.hits = []; f.map = null; f.k = -1; renderScreen(); renderSide();
+}
+document.addEventListener('input', (e) => { if (e.target.id === 'fq') { state.find.q = e.target.value; findRun(); } });
+document.addEventListener('keydown', (e) => {
+  if (e.target.id !== 'fq' || e.isComposing) return;
+  if (e.key === 'Enter') { e.preventDefault(); findGo(e.shiftKey ? -1 : 1); }
+  else if (e.key === 'Escape') { e.preventDefault(); findClose(); }
+});
+function findClick(t){
+  const f = state.find;
+  if (t.dataset.fs) { f.all = t.dataset.fs === 'all'; const had = f.q; findRun(); renderScreen(); const q = $('#fq'); if (q) q.focus(); return; }
+  if (t.dataset.fgo === 'close') return findClose();
+  if (t.dataset.fgo) return findGo(+t.dataset.fgo);
+  if (t.dataset.fhit != null) findShow(+t.dataset.fhit);
 }
 function setSel(i, scroll){
   const p = curProg(); if (!p || !p.lines.length) return;
@@ -2750,7 +2849,7 @@ function renderSide(){
   const e = ln && explain(p, ln);
   if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
     (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
-  el.innerHTML = flowCard(p) + editCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
+  el.innerHTML = findCard() + flowCard(p) + editCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
 function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); renderPal(); }
@@ -3024,6 +3123,7 @@ document.addEventListener('click', (e) => {
   else if (t.id === 'sample') loadSamples();
   else if (t.id === 'sample-flow') addFlow(SAMPLE_FLOW, 'サンプル.json');
   else if (t.id === 'flow-open') $('#flow-file').click();
+  else if (t.dataset && (t.dataset.fs || t.dataset.fgo || t.closest('[data-fhit]'))) findClick(t.dataset.fhit != null || t.dataset.fs || t.dataset.fgo ? t : t.closest('[data-fhit]'));
   else if (t.dataset && t.dataset.ed) editAction(t.dataset.ed);
   else if (t.dataset && t.dataset.pal) palOpenItem(t.dataset.pal);
   else if (t.dataset && t.dataset.ptab != null) { state.pal.tab = +t.dataset.ptab; renderPal(); }
@@ -3077,6 +3177,7 @@ window.addEventListener('drop', (e) => { e.preventDefault(); document.body.class
 window.addEventListener('keydown', (e) => {
   if (state.cmp) return cmpKeys(e);
   if (state.run) return runKeys(e);
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'f' || e.key === 'F') && curProg()) { e.preventDefault(); return findOpen(); }
   if (!curProg() || (e.target.closest && e.target.closest('select,input,textarea,dialog'))) return;
   if (EDITABLE(curProg())) {
     const mod = e.ctrlKey || e.metaKey;
@@ -3253,15 +3354,21 @@ function palInsert(){
 }
 
 // ---- 書き出し ----
+// 安川：ファイル名と、ジョブの中の //NAME が違うと、MotoSim・コントローラが読み込めない
+function jobNameIssue(p){
+  if (!p || p.struct !== 'yaskawa-jbi' || !p.name) return '';
+  const base = String(p.fname || '').replace(/\.[^.]*$/, '');
+  return base && base !== p.name ? 'ファイル名「' + base + '」と、ジョブの中の名前（//NAME）「' + p.name + '」が違います。このままだと、MotoSim・コントローラに読み込めません。ファイル名を「' + p.name + '」に合わせるか、中の名前を直してください。' : '';
+}
 function exportEdited(p, which){
   let r; try { r = serializeProgram(p, state.progs); } catch (e) { return toast('書き出せません：' + e.message); }
   const enc = p.encoding || 'Shift-JIS', eol = p.eol || '\r\n', bad = [];
   const one = (fname, text) => { const q = encodeText(text, enc, eol); q.bad.forEach((c) => { if (!bad.includes(c)) bad.push(c); }); downloadBytes(fname, q.bytes); };
-  const issues = editIssues(p);
+  const issues = editIssues(p), nameWarn = jobNameIssue(p);
   if (which !== 'pose') one(r.fname || p.fname, r.text);
   if (r.extra && which !== 'main') one(r.extra.fname, r.extra.text);
   toast((which === 'pose' && r.extra ? r.extra.fname : (r.fname || p.fname)) + ' を書き出しました（' + enc + '・' + (eol === '\r\n' ? 'CRLF' : 'LF') + '）。' + (r.added ? '未教示の位置を ' + r.added + ' 件作りました。' : '') +
-    (issues.length ? ' ※確認が必要な点が ' + issues.length + ' 件あります。' : '') + (bad.length ? ' 文字コードにない文字「' + bad.join('') + '」は ? にしました。' : ''));
+    (issues.length ? ' ※確認が必要な点が ' + issues.length + ' 件あります。' : '') + (nameWarn ? ' ※' + nameWarn : '') + (bad.length ? ' 文字コードにない文字「' + bad.join('') + '」は ? にしました。' : ''));
 }
 
 // ---- 右側：編集の確認 ----
@@ -3269,6 +3376,7 @@ function editCard(p){
   if (!EDITABLE(p)) return '';
   if (p.rtOk === undefined && !isDirty(p)) p.rtOk = roundTripOk(p, state.progs);
   let h = '';
+  if (jobNameIssue(p)) h += '<div class="card"><h2>ジョブ名の確認</h2><div class="note warn" style="margin-top:0">' + esc(jobNameIssue(p)) + '</div></div>';
   if (isDirty(p)) {
     const iss = editIssues(p);
     h += '<div class="card"><h2>編集の確認</h2>' + (iss.length ? '<ul class="iss">' + iss.slice(0, 30).map((q) => '<li><a href="#" data-goto="' + q.i + '" onclick="return false">' + (q.i + 1) + ' 行目</a>　' + esc(q.msg) + '</li>').join('') + '</ul>' : '<div class="note" style="margin-top:0">飛び先・ブロックの対応に、問題は見つかりませんでした。</div>') +
