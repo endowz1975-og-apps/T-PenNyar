@@ -269,7 +269,7 @@
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
   <input type="file" id="cmp-file" hidden>
   <button class="btn" id="io-open" title="安川の IONAME.DAT（入出力の名称）・VARNAME.DAT（変数の名前）を、番号の表で編集します">IO・変数名</button>
-  <button class="btn" id="vr-open" title="FANUC の数値レジスタ（numreg.vr）・位置レジスタ（posreg.vr）を、一覧表で見ます">レジスタ一覧</button>
+  <button class="btn" id="vr-open" title="FANUC の数値レジスタ（numreg.vr）・位置レジスタ（posreg.vr）・IO名称（DIOCFGSV.IO）を、一覧表で見ます">レジスタ・IO名称</button>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
   <button class="btn primary" id="open">ファイルを開く</button>
@@ -311,19 +311,20 @@
 
 <dialog id="vr-dlg">
   <div class="io-top">
-    <h3>レジスタ一覧（FANUC）</h3><span class="seg"><button data-vrkind="num">数値レジスタ R[ ]</button><button data-vrkind="pos">位置レジスタ PR[ ]</button></span><span class="note" id="vr-file"></span><span class="sp"></span>
+    <h3>レジスタ・IO名称（FANUC）</h3><span class="seg"><button data-vrkind="num">数値レジスタ R[ ]</button><button data-vrkind="pos">位置レジスタ PR[ ]</button><button data-vrkind="io">IO名称</button></span><span class="note" id="vr-file"></span><span class="sp"></span>
     <button class="btn sm" id="vr-load">ファイルを開く</button>
     <button class="btn sm" id="vr-csv" title="いま表示している行を CSV（Excel で開けます）で保存します">CSV に保存</button>
     <button class="btn sm" id="vr-close">閉じる</button>
-    <input type="file" id="vr-input" accept=".vr,.VR" multiple hidden>
+    <input type="file" id="vr-input" accept=".vr,.VR,.io,.IO" multiple hidden>
   </div>
   <div class="io-bar">
-    <input type="search" id="vr-q" placeholder="コメントか番号で探す" spellcheck="false">
-    <label><input type="checkbox" id="vr-used" checked> 使っている所だけ（コメントか値がある行）</label>
+    <span class="seg" id="vr-iok" hidden></span>
+    <input type="search" id="vr-q" placeholder="コメント（名称）か番号で探す" spellcheck="false">
+    <label><input type="checkbox" id="vr-used" checked> 使っている所だけ（コメント・名称・値がある行）</label>
     <span class="sp"></span><span class="note" id="vr-cnt" style="margin:0"></span>
   </div>
   <div id="vr-body"></div>
-  <div class="note" id="vr-help" style="margin:0">numreg.vr・posreg.vr は、実機のバックアップ（全ファイル保存）に入っています。見るだけで、書き換えはできません。各軸の値は度、直交の値は mm・度です。</div>
+  <div class="note" id="vr-help" style="margin:0">numreg.vr・posreg.vr・DIOCFGSV.IO は、実機のバックアップ（全ファイル保存）に入っています。IO名称は、名前を付けた信号だけが入っています。見るだけで、書き換えはできません。各軸の値は度、直交の値は mm・度です。</div>
 </dialog>
 
 <dialog id="neko-dlg">
@@ -2718,6 +2719,34 @@ function vrParse(u8){
   }
   return { kind, rows };
 }
+// ---- FANUC DIOCFGSV.IO（入出力の名称）の読み取り ----
+// 圧縮なし。0xFC + 英大文字の名前 + 0 の見出しが並び、見出しの後ろ 7 バイト（種別 3・個数 2・要素の大きさ 2）の次から値の並び。
+// NAME_LOG_PT（種類 1B）・NAME_LOG_PN（番号 2B）・NAME_NAME（名称 20B：[0]=0x10 [1]=0x10 なら 16 バイト全部が名称で続きは NAME_NAME2、それ以外は 0 止まり）
+const IO_KINDS = { 1: 'DI', 2: 'DO', 8: 'RI', 9: 'RO', 11: 'SI', 12: 'SO', 18: 'GI', 19: 'GO', 20: 'UI', 21: 'UO' };
+function fioParse(u8){
+  if (!u8 || u8.length < 64) return null;
+  const marks = [];
+  for (let i = 0; i < u8.length - 3; i++) {
+    if (u8[i] !== 0xfc) continue; let e = i + 1;
+    while (e < u8.length && ((u8[e] >= 65 && u8[e] <= 90) || u8[e] === 95 || (u8[e] >= 48 && u8[e] <= 57))) e++;
+    if (e > i + 3 && u8[e] === 0) marks.push([i, e, String.fromCharCode.apply(null, u8.subarray(i + 1, e))]);
+  }
+  const secs = {};
+  marks.forEach((m, k) => { const h = m[1] + 1, end = k + 1 < marks.length ? marks[k + 1][0] : u8.length, count = (u8[h + 3] << 8) | u8[h + 4], size = (u8[h + 5] << 8) | u8[h + 6]; secs[m[2]] = { count, size, d: h + 7, end }; });
+  const T = secs.NAME_LOG_PT, P = secs.NAME_LOG_PN, A = secs.NAME_NAME, B = secs.NAME_NAME2;
+  if (!T || !P || !A || A.size !== 20 || P.size !== 2 || T.count !== P.count || T.count !== A.count || T.d + T.count > u8.length) return null;
+  const sj = new TextDecoder('shift_jis'), rows = [];
+  for (let i = 0; i < T.count; i++) {
+    const t = u8[T.d + i], pn = (u8[P.d + i * 2] << 8) | u8[P.d + i * 2 + 1], a = A.d + i * 20, bytes = [];
+    if (u8[a + 1] === 0x10) {
+      for (let k = 2; k < 18; k++) bytes.push(u8[a + k]);
+      if (B && B.size === 20 && B.count === T.count) { const q = B.d + i * 20, L = u8[q + 1]; if (L > 0 && L <= 16) for (let k = 0; k < L; k++) bytes.push(u8[q + 2 + k]); }
+    } else for (let k = 2; k < 20 && u8[a + k]; k++) bytes.push(u8[a + k]);
+    const name = sj.decode(new Uint8Array(bytes)).replace(/\0.*$/, '').replace(/\s+$/, '');
+    rows.push({ kind: IO_KINDS[t] || ('種類' + t), t, n: pn, name });
+  }
+  return { rows };
+}
 /*ENGINE_END*/
 
 // ============ 画面 ============
@@ -3935,29 +3964,36 @@ async function nmWrite(){
 }
 // ---- FANUC レジスタ一覧（.VR の NUMREG / POSREG） ----
 const $$ = (s) => [...document.querySelectorAll(s)];
-state.vr = { num: null, pos: null, kind: 'num', q: '', used: true };
-function vrIsFile(name){ return /\.vr$/i.test(name || ''); }
+state.vr = { num: null, pos: null, io: null, kind: 'num', q: '', used: true, ioKind: '' };
+function vrIsFile(name){ return /\.(vr|io)$/i.test(name || ''); }
 function vrLoad(fname, buf){
-  const r = vrParse(new Uint8Array(buf));
-  if (!r) { toast(fname + ' は、数値レジスタ・位置レジスタの .VR として読めませんでした（他の種類の .VR には対応していません）'); return false; }
-  state.vr[r.kind] = { fname, rows: r.rows }; state.vr.kind = r.kind; return true;
+  const isIo = /\.io$/i.test(fname), r = isIo ? fioParse(new Uint8Array(buf)) : vrParse(new Uint8Array(buf));
+  if (!r) { toast(fname + ' は、' + (isIo ? '入出力の名称（DIOCFGSV.IO）' : '数値レジスタ・位置レジスタの .VR') + ' として読めませんでした（他の種類には対応していません）'); return false; }
+  const kind = isIo ? 'io' : r.kind; state.vr[kind] = { fname, rows: r.rows }; state.vr.kind = kind; return true;
 }
 const vrNum = (v) => (Number.isInteger(v) ? String(v) : String(+v.toPrecision(7)));
 const vrPos = (v) => (Math.abs(v) < 5e-4 ? '0' : v.toFixed(3));
-function vrUsed(kind, x){ return kind === 'num' ? (x.comment !== '' || x.value !== 0) : (x.comment !== '' || x.has); }
+function vrUsed(kind, x){ if (kind === 'io') return x.name !== '' && !/^-+$/.test(x.name);
+   return kind === 'num' ? (x.comment !== '' || x.value !== 0) : (x.comment !== '' || x.has); }
 function vrFiltered(){
   const d = state.vr[state.vr.kind]; if (!d) return [];
   const q = state.vr.q.trim().toLowerCase();
-  return d.rows.filter((x) => (!state.vr.used || vrUsed(state.vr.kind, x)) && (!q || String(x.n) === q || x.comment.toLowerCase().indexOf(q) >= 0));
+  const io = state.vr.kind === 'io';
+  let rows = d.rows.filter((x) => (!state.vr.used || vrUsed(state.vr.kind, x)) && (!q || String(x.n) === q || (io ? x.name : x.comment).toLowerCase().indexOf(q) >= 0) && (!io || !state.vr.ioKind || x.kind === state.vr.ioKind));
+  if (io) rows = rows.slice().sort((a, b) => (a.t - b.t) || (a.n - b.n));
+  return rows;
 }
 function renderVr(){
   const K = state.vr.kind, d = state.vr[K];
+  if (K !== 'io') $('#vr-iok').hidden = true;
   for (const b of $$('#vr-dlg [data-vrkind]')) b.classList.toggle('on', b.dataset.vrkind === K);
-  $('#vr-file').textContent = d ? d.fname + '（' + d.rows.length + '件）' : '（まだ開いていません。numreg.vr か posreg.vr を選ぶか、画面にドロップしてください）';
+  $('#vr-file').textContent = d ? d.fname + '（' + d.rows.length + '件）' : '（まだ開いていません。numreg.vr・posreg.vr・DIOCFGSV.IO を選ぶか、画面にドロップしてください）';
   const rows = vrFiltered();
   $('#vr-cnt').textContent = d ? rows.length + ' 件を表示' : '';
   if (!d) { $('#vr-body').innerHTML = ''; return; }
-  const pre = K === 'num' ? 'R' : 'PR';
+  const io = K === 'io', pre = K === 'num' ? 'R' : 'PR';
+  $('#vr-iok').hidden = !io;
+  if (io) { const ks = []; for (const x of d.rows) if (ks.indexOf(x.kind) < 0) ks.push(x.kind); $('#vr-iok').innerHTML = '<button data-iok=""' + (state.vr.ioKind ? '' : ' class="on"') + '>すべて</button>' + ks.map((k) => '<button data-iok="' + k + '"' + (state.vr.ioKind === k ? ' class="on"' : '') + '>' + k + '</button>').join(''); $('#vr-body').innerHTML = '<table class="vrt"><thead><tr><th>信号</th><th>名称</th></tr></thead><tbody>' + rows.map((x) => '<tr><td class="n">' + x.kind + '[' + x.n + ']</td><td>' + esc(x.name) + '</td></tr>').join('') + '</tbody></table>'; return; }
   let h = '<table class="vrt"><thead><tr><th>' + pre + '</th><th>コメント</th><th>種類</th>' +
     (K === 'num' ? '<th>値</th>' : '<th>X / J1</th><th>Y / J2</th><th>Z / J3</th><th>W / J4</th><th>P / J5</th><th>R / J6</th>') + '</tr></thead><tbody>';
   for (const x of rows) {
@@ -3970,10 +4006,10 @@ function renderVr(){
 function vrCsv(){
   const K = state.vr.kind, d = state.vr[K]; if (!d) return;
   const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
-  const out = [K === 'num' ? ['番号', 'コメント', '種類', '値'] : ['番号', 'コメント', '種類', '値あり', 'X/J1', 'Y/J2', 'Z/J3', 'W/J4', 'P/J5', 'R/J6']];
-  for (const x of vrFiltered()) out.push(K === 'num' ? [x.n, x.comment, x.type, vrNum(x.value)] : [x.n, x.comment, x.type, x.has ? 'True' : 'False'].concat(x.has ? x.vals.map(vrPos) : ['', '', '', '', '', '']));
+  const out = [K === 'io' ? ['種類', '番号', '名称'] : K === 'num' ? ['番号', 'コメント', '種類', '値'] : ['番号', 'コメント', '種類', '値あり', 'X/J1', 'Y/J2', 'Z/J3', 'W/J4', 'P/J5', 'R/J6']];
+  for (const x of vrFiltered()) out.push(K === 'io' ? [x.kind, x.n, x.name] : K === 'num' ? [x.n, x.comment, x.type, vrNum(x.value)] : [x.n, x.comment, x.type, x.has ? 'True' : 'False'].concat(x.has ? x.vals.map(vrPos) : ['', '', '', '', '', '']));
   const text = '﻿' + out.map((r) => r.map(q).join(',')).join('\r\n') + '\r\n';
-  downloadBytes(d.fname.replace(/\.vr$/i, '') + '.csv', new TextEncoder().encode(text));
+  downloadBytes(d.fname.replace(/\.(vr|io)$/i, '') + '.csv', new TextEncoder().encode(text));
 }
 (function(){
   const dlg = $('#vr-dlg');
@@ -3983,6 +4019,7 @@ function vrCsv(){
   $('#vr-close').addEventListener('click', () => dlg.close());
   $('#vr-load').addEventListener('click', () => $('#vr-input').click());
   $('#vr-input').addEventListener('change', async (e) => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) vrLoad(f.name, await f.arrayBuffer()); open(); });
+  $('#vr-iok').addEventListener('click', (e) => { const b = e.target.closest('[data-iok]'); if (!b) return; state.vr.ioKind = b.dataset.iok; renderVr(); });
   for (const b of $$('#vr-dlg [data-vrkind]')) b.addEventListener('click', () => { state.vr.kind = b.dataset.vrkind; renderVr(); });
   $('#vr-q').addEventListener('input', (e) => { state.vr.q = e.target.value; renderVr(); });
   $('#vr-used').addEventListener('change', (e) => { state.vr.used = e.target.checked; renderVr(); });
