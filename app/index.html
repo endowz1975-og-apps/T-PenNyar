@@ -240,6 +240,24 @@
 #vr-dlg{width:min(1000px,96vw);height:min(760px,92vh);padding:12px 14px;overflow:hidden}
 #vr-dlg[open]{display:flex;flex-direction:column;gap:8px}
 #vr-body{flex:1;min-height:0;overflow:auto}
+/* 浮かせる窓（名称の一覧・実行中の値）：ドラッグで移動、右下で大きさ変更。後ろの画面はそのまま操作できる */
+.float{position:fixed;margin:0;inset:auto;right:24px;top:96px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);min-width:300px;min-height:200px;resize:both;overflow:hidden;border:1px solid var(--accent);border-radius:10px;box-shadow:0 12px 36px rgba(0,0,0,.5);z-index:50}
+dialog.float#io-dlg{width:min(760px,96vw);height:min(560px,80vh);right:48px;top:150px}
+dialog.float#vr-dlg{width:min(820px,96vw);height:min(560px,80vh);right:72px;top:190px}
+.float .io-top{cursor:move;user-select:none;touch-action:none}
+#rw{width:340px;height:min(520px,72vh);display:flex;flex-direction:column;background:var(--surface);color:var(--text)}
+#rw[hidden]{display:none}
+#rw-h{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;background:var(--surface-3);cursor:move;user-select:none;touch-action:none;font-size:13px}
+#rw-body{flex:1;min-height:0;overflow:auto;padding:8px 10px 10px}
+#pl{width:360px;height:min(600px,76vh);left:16px;right:auto;top:120px;display:flex;flex-direction:column;background:var(--surface);color:var(--text)}
+#pl[hidden]{display:none}
+#pl-h{display:flex;align-items:center;justify-content:space-between;padding:7px 10px;background:var(--surface-3);cursor:move;user-select:none;touch-action:none;font-size:13px}
+#pl-q{margin:8px 10px 6px;background:#0F1318;border:1px solid var(--border);border-radius:5px;color:var(--text);padding:5px 8px}
+#pl-body{flex:1;min-height:0;overflow:auto;padding:0 6px 8px}
+.pl-i{display:flex;gap:8px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-radius:5px;color:var(--text);padding:3px 6px;cursor:pointer;font:13px var(--mono);white-space:nowrap}
+.pl-i:hover{background:var(--surface-3)} .pl-i.on{background:var(--surface-3);box-shadow:inset 3px 0 0 var(--accent)}
+.pl-i small{color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;font:12px var(--sans)}
+.rw-sw{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;font-size:12px;color:var(--text-dim)}
 .vrt{border-collapse:collapse;width:100%;font:13px var(--mono)}
 .vrt th{position:sticky;top:0;background:var(--surface-2);text-align:left;padding:3px 8px;border-bottom:1px solid var(--border);font-weight:600;color:var(--text-dim)}
 .vrt td{padding:2px 8px;border-bottom:1px solid var(--border)}
@@ -272,7 +290,10 @@
   <button class="btn" id="vr-open" title="FANUC の数値レジスタ（numreg.vr）・位置レジスタ（posreg.vr）・IO名称（DIOCFGSV.IO）を、一覧表で見ます">レジスタ・IO名称</button>
   <button class="btn" id="neko-open" title="猫の台詞を登録・猫を呼ぶ／隠す">🐱 猫設定</button>
   <button class="btn" id="pm-open">メーカー設定</button>
+  <button class="btn" id="open-dir" title="フォルダの中の .LS / .TP / .JBI と、名称のファイル（numreg.vr・posreg.vr・DIOCFGSV.IO・IONAME.DAT・VARNAME.DAT）をまとめて読み込みます。読むだけで、どこにも送りません">フォルダを開く</button>
+  <input type="file" id="dir-input" webkitdirectory multiple hidden>
   <button class="btn primary" id="open">ファイルを開く</button>
+  <button class="btn" id="pl-open" title="開いているプログラムを一覧で表示します。名前やコメントで絞り込めます">プログラム一覧</button>
   <input type="file" id="file" multiple hidden>
 </header>
 <div id="tabs"></div>
@@ -287,7 +308,12 @@
 <div id="toast"></div>
 <div id="pal" hidden><div id="pal-h"><b id="pal-t">命令一覧</b><button class="pal-x" data-ed="palclose" title="閉じる（Insert）">×</button></div><div id="pal-body"></div></div>
 
-<dialog id="io-dlg">
+<div id="rw" class="float" hidden><div id="rw-h"><b>信号・レジスタ・変数</b><span><button class="btn sm" data-rw="panel" title="右のパネルに戻します">右に戻す</button> <button class="pal-x" data-rw="hidden" title="隠す">×</button></span></div><div id="rw-body"></div></div>
+
+<div id="pl" class="float" hidden><div id="pl-h"><b id="pl-t">プログラム一覧</b><button class="pal-x" id="pl-x" title="閉じる（Esc）">×</button></div>
+  <input type="search" id="pl-q" placeholder="名前・コメントで絞り込む（Enter で先頭を開く）" spellcheck="false" autocomplete="off"><div id="pl-body"></div></div>
+
+<dialog id="io-dlg" class="float">
   <div class="io-top">
     <h3>名称（安川）</h3><span class="seg"><button data-nmkind="io">IO（IONAME.DAT）</button><button data-nmkind="var">変数（VARNAME.DAT）</button></span><span class="note" id="io-file"></span><span class="sp"></span>
     <button class="btn sm" id="io-load">ファイルを開く</button>
@@ -309,7 +335,7 @@
   <div class="note" id="io-help">名前は半角16文字（全角8文字）まで。Excel の縦1列をコピーして欄に貼り付けると、その番号から下へ順に入ります（空のセルは名前を消します）。Enter で次の番号へ。</div>
 </dialog>
 
-<dialog id="vr-dlg">
+<dialog id="vr-dlg" class="float">
   <div class="io-top">
     <h3>レジスタ・IO名称（FANUC）</h3><span class="seg"><button data-vrkind="num">数値レジスタ R[ ]</button><button data-vrkind="pos">位置レジスタ PR[ ]</button><button data-vrkind="io">IO名称</button></span><span class="note" id="vr-file"></span><span class="sp"></span>
     <button class="btn sm" id="vr-load">ファイルを開く</button>
@@ -3044,9 +3070,10 @@ const curProg = () => state.progs[state.cur];
 const curFx = () => { const p = curProg(); if (!p) return null; const fx = activeFx(p.prof, state.opts); fx.nameMap = state.names; return fx; };
 
 let toastT;
-function toast(msg){ const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
+function toast(msg){ if (state.bulk) return state.bulk.msgs.push(msg); const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
 
 function renderTabs(){
+  renderPlist();
   $('#tabs').innerHTML = state.progs.map((p, i) =>
     '<div class="tab' + (i === state.cur ? ' on' : '') + '" data-i="' + i + '"><span class="mk">' + esc(p.prof.badge || p.prof.name) + '</span>' +
     esc(p.name || p.fname) + (p.dup ? '（' + p.dup + '）' : '') + (isDirty(p) ? '<span class="dot" title="編集あり">●</span>' : '') + '<span class="x" data-x="' + i + '">×</span></div>').join('');
@@ -3246,6 +3273,7 @@ function fanucPosCard(p, key){
 
 function renderSide(){
   const p = curProg(), el = $('#side');
+  if (!state.run || state.cmp) $('#rw').hidden = true;
   if (state.cmp) return renderCmpSide();
   if (state.run) return renderRunSide();
   if (!p) { el.innerHTML = ''; return; }
@@ -3272,7 +3300,7 @@ function renderSide(){
   el.innerHTML = findCard() + flowCard(p) + editCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
-function render(){ renderTabs(); renderOpts(); renderScreen(); renderSide(); renderPal(); }
+function render(){ if (state.bulk) return; renderTabs(); renderOpts(); renderScreen(); renderSide(); renderPal(); }
 
 // ---- 操作 ----
 function activate(){
@@ -3592,7 +3620,10 @@ $('#pm-file').addEventListener('change', async (e) => { const f = e.target.files
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
-window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (!e.dataTransfer.files.length) return; if (state.cmp) { const r = $('#screen').getBoundingClientRect(); cmpLoad(e.dataTransfer.files, e.clientX < r.left + r.width / 2 ? 'a' : 'b'); } else handleFiles(e.dataTransfer.files); });
+window.addEventListener('drop', (e) => { e.preventDefault(); document.body.classList.remove('dragging'); if (!e.dataTransfer.files.length) return;
+  const ens = [...(e.dataTransfer.items || [])].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (!state.cmp && ens.some((x) => x.isDirectory)) { (async () => { const out = []; for (const x of ens) await walkEntry(x, out); openFolder(out); })(); return; }
+  if (state.cmp) { const r = $('#screen').getBoundingClientRect(); cmpLoad(e.dataTransfer.files, e.clientX < r.left + r.width / 2 ? 'a' : 'b'); } else handleFiles(e.dataTransfer.files); });
 
 window.addEventListener('keydown', (e) => {
   if (state.cmp) return cmpKeys(e);
@@ -4117,8 +4148,13 @@ function renderRunSide(){
   if (c.msg && c.status !== 'error') h += '<div class="note">最後のメッセージ：' + esc(c.msg) + '</div>';
   h += '</div>';
   const sig = runSigTypes(c).map(([k, lab]) => { const a = ids(k); return a.length ? '<div class="pal-g">' + lab + '</div><div class="sgrid">' + a.map((n) => runSigRow(c, k, n)).join('') + '</div>' : ''; }).join('');
-  h += '<div class="card"><h2>信号（クリックで ON / OFF）</h2>' + (sig || '<div class="note">このプログラムには信号がありません。</div>') + '</div>';
-  h += c.kind === 'yaskawa' ? runBodyY(c, ids, fr) : runBodyF(c, ids);
+  const vals = '<div class="card"><h2>信号（クリックで ON / OFF）</h2>' + (sig || '<div class="note">このプログラムには信号がありません。</div>') + '</div>' + (c.kind === 'yaskawa' ? runBodyY(c, ids, fr) : runBodyF(c, ids));
+  const at = state.runVals, rwb = (v, t) => '<button class="btn sm" data-rw="' + v + '">' + t + '</button>';
+  h += '<div class="rw-sw">信号・レジスタ・変数：' + (at === 'panel' ? rwb('float', '別の窓に出す') + rwb('hidden', '隠す') : at === 'float' ? '別の窓に表示中 ' + rwb('panel', '右に戻す') + rwb('hidden', '隠す') : '隠しています ' + rwb('panel', '右に出す') + rwb('float', '別の窓に出す')) + '</div>';
+  if (at === 'panel') h += vals;
+  const rw = $('#rw'), body = $('#rw-body'), top = body.scrollTop;
+  rw.hidden = at !== 'float';
+  if (at === 'float') { body.innerHTML = vals; body.scrollTop = top; rwPlace(); }
   h += '<div class="card"><h2>実行の記録（新しい順）</h2><div class="rlog">' + (c.log.length ? c.log.slice(-80).reverse().map((e) => '<div class="rl-' + e.kind + '"><i>' + e.at.toFixed(2) + '</i>' + esc(e.text) + (e.prog && e.no >= 0 ? '<small>' + esc(e.prog) + ' ' + e.no + '</small>' : '') + '</div>').join('') : '<div class="note">まだ何も実行していません。</div>') + '</div></div>';
   el.innerHTML = h;
 }
@@ -4141,6 +4177,64 @@ document.addEventListener('change', (e) => {
   const c = state.run.ctx, [k, n] = v.split(':'), x = +e.target.value; if (!isFinite(x)) return;
   runSetVal(c, k, +n, x);
   fxLog(c, 'io', (k[0] === 'L' || !YX_SIGS.includes(k) ? runPad(c, k, n) : runSigLabel(c, k, n)) + ' を手で ' + x + ' にしました', null); runChanged();
+});
+
+// ---- プログラム一覧 ----
+function plMatches(){
+  const q = $('#pl-q').value.trim().toLowerCase();
+  return state.progs.map((p, i) => ({ p, i })).filter(({ p }) => !q || [p.name, p.fname, p.comment].some((s) => String(s || '').toLowerCase().includes(q)));
+}
+function renderPlist(){
+  const box = $('#pl'); if (!box || box.hidden) return;
+  const body = $('#pl-body'), top = body.scrollTop, a = plMatches();
+  $('#pl-t').textContent = 'プログラム一覧　' + (a.length === state.progs.length ? a.length + ' 本' : a.length + ' / ' + state.progs.length + ' 本');
+  body.innerHTML = a.map(({ p, i }) => '<button class="pl-i' + (i === state.cur ? ' on' : '') + '" data-pl="' + i + '"><span>' + esc(p.name || p.fname) + (p.dup ? '（' + p.dup + '）' : '') + (isDirty(p) ? ' ●' : '') + '</span><small>' + esc(p.comment || '') + '</small></button>').join('') ||
+    '<div class="note">' + (state.progs.length ? '当てはまるプログラムがありません。' : 'まだプログラムを開いていません。') + '</div>';
+  body.scrollTop = top;
+}
+function plGo(i){
+  leaveModes(); state.cur = i; state.sel = 0; state.back = []; render();
+  const t = document.querySelector('#tabs .tab.on'); if (t) t.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+// ---- 浮かせる窓 ----
+state.runVals = 'panel';
+try { const v = localStorage.getItem('tpn-runvals'); if (v === 'float' || v === 'hidden') state.runVals = v; } catch (e) {}
+let floatZ = 50;
+// box を head で掴んで動かせるようにする。位置と大きさは key ごとに覚える。戻り値は「いまの画面に収まるように置き直す」関数
+function floatWin(box, head, key){
+  const K = 'tpn-float-' + key; let d = null, pos = null;
+  try { pos = JSON.parse(localStorage.getItem(K)); } catch (e) {}
+  const save = () => { if (!box.offsetWidth) return; const r = box.getBoundingClientRect(); pos = { x: r.left, y: r.top, w: r.width, h: r.height }; try { localStorage.setItem(K, JSON.stringify(pos)); } catch (e) {} };
+  const move = (x, y) => { box.style.left = Math.max(0, Math.min(innerWidth - 120, x)) + 'px'; box.style.top = Math.max(0, Math.min(innerHeight - 60, y)) + 'px'; box.style.right = 'auto'; };
+  head.addEventListener('pointerdown', (e) => { if (e.target.closest('button,input,select,label')) return; const r = box.getBoundingClientRect(); d = { dx: e.clientX - r.left, dy: e.clientY - r.top }; head.setPointerCapture(e.pointerId); });
+  head.addEventListener('pointermove', (e) => { if (d) move(e.clientX - d.dx, e.clientY - d.dy); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) head.addEventListener(t, () => { if (d) { d = null; save(); } });
+  box.addEventListener('pointerdown', () => { box.style.zIndex = floatZ = Math.min(59, floatZ + 1); });
+  box.addEventListener('pointerup', save);   // 右下をつまんで大きさを変えたときも覚える
+  return () => { if (!pos) return; box.style.width = pos.w + 'px'; box.style.height = pos.h + 'px'; move(pos.x, pos.y); };
+}
+const plPlace = floatWin(document.getElementById('pl'), document.getElementById('pl-h'), 'plist');
+function plToggle(on){
+  const box = $('#pl'); box.hidden = on === undefined ? !box.hidden : !on;
+  if (!box.hidden) { plPlace(); renderPlist(); const cur = box.querySelector('.pl-i.on'); if (cur) cur.scrollIntoView({ block: 'center' }); $('#pl-q').focus(); }
+}
+$('#pl-open').addEventListener('click', () => plToggle());
+$('#pl-x').addEventListener('click', () => plToggle(false));
+$('#pl-q').addEventListener('input', () => { $('#pl-body').scrollTop = 0; renderPlist(); });
+$('#pl-body').addEventListener('click', (e) => { const b = e.target.closest('[data-pl]'); if (b) plGo(+b.dataset.pl); });
+$('#pl').addEventListener('keydown', (e) => {
+  e.stopPropagation();   // 一覧の中で押したキーは、後ろのプログラムに伝えない
+  if (e.key === 'Escape') { e.preventDefault(); plToggle(false); }
+  else if (e.key === 'Enter' && e.target.id === 'pl-q' && !e.isComposing) { e.preventDefault(); const a = plMatches(); if (a.length) plGo(a[0].i); }
+});
+const rwPlaceFn = floatWin(document.getElementById('rw'), document.getElementById('rw-h'), 'run');
+let rwShown = false;
+function rwPlace(){ if (!rwShown) { rwShown = true; rwPlaceFn(); } }   // 置き直すのは最初の1回だけ（実行のたびに動かさない）
+document.addEventListener('click', (e) => {
+  const b = e.target.closest && e.target.closest('[data-rw]'); if (!b) return;
+  state.runVals = b.dataset.rw; try { localStorage.setItem('tpn-runvals', state.runVals); } catch (x) {}
+  renderSide();
 });
 
 // ---- 名称の編集（IONAME.DAT・VARNAME.DAT） ----
@@ -4251,7 +4345,7 @@ async function nmWrite(){
 const $$ = (s) => [...document.querySelectorAll(s)];
 state.vr = { num: null, pos: null, io: null, kind: 'num', q: '', used: true, ioKind: '' };
 // .TP（バイナリ）：.LS 風のテキストに直してから、いつもの FANUC として読み込む。読み込み済みの .VR / .IO があれば、レジスタ・信号の名前も添える
-async function addTp(fname, buf){
+async function addTp(fname, buf, keep){
   const names = {}, put = (k, n, c) => { if (c) (names[k] = names[k] || {})[n] = c; };
   if (state.vr.num) for (const r of state.vr.num.rows) put('ﾚｼﾞ', r.n, r.comment);
   if (state.vr.pos) for (const r of state.vr.pos.rows) put('ｲﾁﾚｼﾞ', r.n, r.comment);
@@ -4259,9 +4353,71 @@ async function addTp(fname, buf){
   let r = null; try { r = tpToLs(new Uint8Array(buf), { names }); } catch (e) { r = null; }
   if (!r) return toast(fname + ' は読めませんでした（FANUC の .TP ではないか、形式が違います）。');
   const out = new TextEncoder().encode(r.text);   // UTF-8
-  const p = addProgram(fname.replace(/\.tp$/i, '.ls'), out.buffer); if (p) p.fromTp = fname;   // .TP から変換したもの＝書き出し不可の印
+  const p = addProgram(fname.replace(/\.tp$/i, '.ls'), out.buffer, keep); if (p) p.fromTp = fname;   // .TP から変換したもの＝書き出し不可の印
   toast(fname + ' を読み込みました（バイナリ → テキストに変換）。' + (r.warnings.length ? '読めない命令が ' + r.warnings.length + ' 件あります（コメント行 !(読めない命令…) で表示）。' : ''));
 }
+// ---- フォルダごと開く ----
+// list = [{ path: 'RB1/numreg.vr', file: File }]。名称のファイルを先に読んで、そのあとプログラムを読む
+async function openFolder(list){
+  if (state.bulk) return;
+  const byPath = (a, b) => a.path.split('/').length - b.path.split('/').length || a.path.localeCompare(b.path);
+  const names = [], progs = [], stem = (p) => p.replace(/\.[^./]*$/, '').toLowerCase(), hasLs = new Set();
+  for (const e of list.slice().sort(byPath)) {
+    const n = e.file.name; if (/^-bck/i.test(n)) continue;   // コントローラの編集用の一時ファイル
+    if (/^(numreg|posreg)\.vr$/i.test(n) || /^diocfgsv\.io$/i.test(n)) names.push(e);
+    else if (/^(ioname|varname)\.dat$/i.test(n)) names.push(e);
+    else if (/\.(ls|jbi|tp|\d{3})$/i.test(n)) { progs.push(e); if (/\.ls$/i.test(n)) hasLs.add(stem(e.path)); }
+  }
+  const load = progs.filter((e) => !(/\.tp$/i.test(e.file.name) && hasLs.has(stem(e.path))));   // 同じ名前の .LS があれば、そちらを使う
+  if (!load.length && !names.length) return toast('このフォルダには、読み込めるファイル（.LS・.TP・.JBI・名称のファイル）がありませんでした。');
+  if (load.length > 200 && !confirm('プログラムが ' + load.length + ' 本あります。全部開くと時間がかかり、タブがとても多くなります。開きますか？')) return;
+  leaveModes(); toast('読み込んでいます…（' + load.length + ' 本）');
+  await new Promise((r) => setTimeout(r, 30));
+  const msgs = [], used = new Map(), extra = [], before = state.progs.length; let done = 0;
+  state.bulk = { msgs };
+  try {
+    for (const e of names) {   // 同じ種類が複数ある（ロボットが何台分もある）ときは、浅い場所のものを1つだけ使う
+      const k = e.file.name.toLowerCase();
+      if (used.has(k)) { extra.push(e.path); continue; }
+      used.set(k, e.path);
+      const buf = await e.file.arrayBuffer();
+      if (vrIsFile(k)) vrLoad(e.file.name, buf); else addProgram(e.file.name, buf);
+    }
+    for (const e of load) {
+      try {
+        const buf = await e.file.arrayBuffer();
+        if (/\.tp$/i.test(e.file.name)) await addTp(e.file.name, buf, true); else addProgram(e.file.name, buf, true);
+      } catch (x) { msgs.push(e.path + ' を読めませんでした。'); }
+      if (++done % 25 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+  } finally { state.bulk = null; }
+  if (state.progs.length > before) { state.cur = before; state.sel = 0; state.back = []; }
+  render();
+  const added = state.progs.length - before, bad = msgs.filter((m) => /読めません|判定できません/.test(m)).length;
+  toast('フォルダから、プログラム ' + added + ' 本' + (used.size ? 'と名称ファイル ' + used.size + ' 件（' + [...used.values()].join('、') + '）' : '') + 'を読み込みました。' +
+    (bad ? '読めなかったものが ' + bad + ' 件あります。' : '') + (extra.length ? '同じ種類の名称ファイルがほかに ' + extra.length + ' 件あり、使っていません（ロボットごとのフォルダを選ぶと確実です）。' : ''));
+}
+// showDirectoryPicker（Chrome・Edge）で選んだフォルダを、下の階層まで集める
+async function walkDir(dir, prefix, out){
+  for await (const h of dir.values()) {
+    if (out.length > 20000) return out;
+    if (h.kind === 'file') out.push({ path: prefix + h.name, file: await h.getFile() }); else await walkDir(h, prefix + h.name + '/', out);
+  }
+  return out;
+}
+// ドロップされたフォルダを集める
+async function walkEntry(en, out){
+  if (out.length > 20000) return out;
+  if (en.isFile) out.push({ path: en.fullPath.replace(/^\//, ''), file: await new Promise((ok, ng) => en.file(ok, ng)) });
+  else { const rd = en.createReader(); for (;;) { const a = await new Promise((ok, ng) => rd.readEntries(ok, ng)); if (!a.length) break; for (const c of a) await walkEntry(c, out); } }
+  return out;
+}
+$('#open-dir').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker) return $('#dir-input').click();
+  let d; try { d = await window.showDirectoryPicker(); } catch (e) { return; }
+  openFolder(await walkDir(d, '', []));
+});
+$('#dir-input').addEventListener('change', (e) => { const a = [...e.target.files].map((f) => ({ path: f.webkitRelativePath || f.name, file: f })); e.target.value = ''; openFolder(a); });
 function vrIsFile(name){ return /\.(vr|io)$/i.test(name || ''); }
 function vrLoad(fname, buf){
   const isIo = /\.io$/i.test(fname), r = isIo ? fioParse(new Uint8Array(buf)) : vrParse(new Uint8Array(buf));
@@ -4310,9 +4466,11 @@ function vrCsv(){
 }
 (function(){
   const dlg = $('#vr-dlg');
-  const open = () => { renderVr(); if (!dlg.open) dlg.showModal(); };
+  const place = floatWin(dlg, dlg.querySelector('.io-top'), 'vr');
+  const open = () => { renderVr(); if (!dlg.open) { dlg.show(); place(); } };
   window.vrOpenDialog = open;
-  $('#vr-open').addEventListener('click', open);
+  $('#vr-open').addEventListener('click', () => { if (dlg.open) dlg.close(); else open(); });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dlg.close(); } });
   $('#vr-close').addEventListener('click', () => dlg.close());
   $('#vr-load').addEventListener('click', () => $('#vr-input').click());
   $('#vr-input').addEventListener('change', async (e) => { const fs = [...e.target.files]; e.target.value = ''; for (const f of fs) vrLoad(f.name, await f.arrayBuffer()); open(); });
@@ -4321,11 +4479,13 @@ function vrCsv(){
   $('#vr-q').addEventListener('input', (e) => { state.vr.q = e.target.value; renderVr(); });
   $('#vr-used').addEventListener('change', (e) => { state.vr.used = e.target.checked; renderVr(); });
   $('#vr-csv').addEventListener('click', vrCsv);
-  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 })();
 (function(){
   const dlg = $('#io-dlg');
-  $('#io-open').addEventListener('click', () => { renderNm(); dlg.showModal(); });
+  const place = floatWin(dlg, dlg.querySelector('.io-top'), 'io');
+  $('#io-open').addEventListener('click', () => { if (dlg.open) return dlg.close(); renderNm(); dlg.show(); place(); });
+  dlg.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); dlg.close(); } });
+  dlg.addEventListener('change', (e) => { if (!e.target.closest('#io-grid')) return; for (const k of ['io', 'var']) if (state.nm[k]) nmApply(k); render(); });   // 開いたままでも画面の表示に反映
   $('#io-close').addEventListener('click', () => dlg.close());
   dlg.addEventListener('close', () => {
     for (const k of ['io', 'var']) if (state.nm[k]) nmApply(k);
