@@ -80,6 +80,19 @@
   .c-do{color:var(--c-do);font-weight:700} .c-op{color:var(--c-op)} .c-var{color:var(--c-var)}
   .c-io{color:var(--c-io)} .c-pos{color:var(--c-pos)} .c-com{color:var(--c-com)} .c-spd{color:var(--c-spd)}
   .hint{padding:5px 10px;background:var(--sc-bar);color:#E4E8D0;font:12px/1.4 var(--sans)}
+  /* ---- 解説の列（各行の右に、自動の説明と自分のメモ） ---- */
+  #screen.excol .row{border-bottom:1px solid rgba(110,125,140,.2)}
+  #screen.excol .row .tx{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .row .ex{flex:0 0 46%;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:10px;align-items:center;white-space:normal;font:12px/1.45 var(--sans);
+    border-left:1px dashed rgba(110,125,140,.5);margin-left:10px;padding:2px 0 2px 10px;min-width:0}
+  .row .ex.one{grid-template-columns:minmax(0,1fr)}
+  .ex-a{color:var(--sc-no)}
+  .ex-m{color:#0B5CC4;cursor:text;min-height:1.45em;border-radius:3px;overflow-wrap:anywhere}
+  .ex-m:hover{background:rgba(11,92,196,.08)}
+  .row.sel .ex-m:empty::before,.ex-m:hover:empty::before{content:'＋ メモ（M）';color:inherit;opacity:.55}
+  .ex-in{width:100%;font:12px/1.45 var(--sans);padding:1px 5px;border:1px solid #0B5CC4;border-radius:3px;background:#fff;color:#111}
+  .exbar label{display:inline-flex;align-items:center;gap:3px;margin-right:6px;cursor:pointer}
+  .exbar .cnt{color:var(--text-dim);margin-right:6px}
   #drop{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:30px;text-align:center;color:var(--text-dim)}
   #drop b{color:var(--text);font-size:16px}
   body.dragging #screen{outline:3px dashed var(--accent);outline-offset:-6px}
@@ -283,6 +296,8 @@ dialog.float#vr-dlg{width:min(820px,96vw);height:min(560px,80vh);right:72px;top:
   <span id="opts"></span>
   <button class="btn" id="flow-open" title="SequenNyar から書き出したフロー（共通の命令列）を、メーカーの形で表示します">フローを開く</button>
   <input type="file" id="flow-file" accept=".json,application/json" hidden>
+  <button class="btn" id="ex-open" title="各行の右に、命令の説明と自分のメモを並べます。メモは「プログラム名.memo.json」に保存します（プログラムのファイルは変えません）">解説</button>
+  <input type="file" id="memo-file" accept=".json,application/json" multiple hidden>
   <button class="btn" id="run-open" title="FANUC・安川のプログラムを1行ずつ実行して、信号・レジスタ・変数の変化を見ます（動きは再現しません）">実行</button>
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
   <input type="file" id="cmp-file" hidden>
@@ -390,6 +405,7 @@ dialog.float#vr-dlg{width:min(820px,96vw);height:min(560px,80vh);right:72px;top:
 const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const rx = (s, f) => new RegExp(s, f || '');
+const safeRx = (s, f) => { try { return new RegExp(s, f || ''); } catch (e) { return null; } };
 
 function decodeBytes(buf){
   const u8 = new Uint8Array(buf);
@@ -405,6 +421,17 @@ function decodeBytes(buf){
 //   yaskawa-jbi … //NAME //POS //INST の .JBI
 //   plain       … 区切りのない1行1命令のテキスト
 const NKF = '(?<![A-Za-z0-9ｦ-ﾟ])';
+// FANUC の移動命令の付加項目（J・L と C で共通）。say は、解説の列に出す短い言葉（{v} に値が入る）
+const FANUC_MOVE_MODS = [
+  { keys: ['FINE', 'ｲﾁｷﾞﾒ'], kind: 'flag', label: 'FINE（位置決め）', desc: '教示点で止まる', say: '教示点で止まる' },
+  { re: NKF + '(?:CNT|ﾅﾒﾗｶ)(\\d+)', label: 'CNT（連続動作）', desc: '0〜100。大きいほど教示点を大きく丸めて通過', say: 'CNT{v} で丸めて通過' },
+  { re: NKF + 'ACC(\\d+)', label: 'ACC', desc: '加減速の倍率' },
+  { re: NKF + '(?:Tool_Offset)', kind: 'flag', label: 'Tool_Offset', desc: 'ツール座標系でのオフセット付き移動', say: 'ツールオフセット付き' },
+  { re: NKF + 'Offset', kind: 'flag', label: 'Offset', desc: '位置レジスタ分ずらして移動', say: 'オフセット付き' },
+  { re: NKF + 'INC', kind: 'flag', label: 'INC', desc: '現在位置からの増分で移動', say: '増分で移動' },
+  { re: NKF + 'ﾋﾞｼﾞｮﾝﾎｾｲ', kind: 'flag', label: 'ﾋﾞｼﾞｮﾝﾎｾｲ（VOFFSET）', desc: 'ビジョンレジスタの補正量を加えて移動', say: 'ビジョン補正付き' },
+  { re: NKF + '(?:Skip|ｽｷｯﾌﾟ)', kind: 'flag', label: 'Skip', desc: '条件成立で移動を打ち切って分岐', say: 'スキップ付き' }
+];
 const P_FANUC = {
   id: 'fanuc', name: 'FANUC', badge: 'FANUC', skin: 'fanuc', builtin: true,
   detect: { extRe: '^ls$', headRe: '^\\s*/PROG' },
@@ -435,23 +462,64 @@ const P_FANUC = {
     }
   },
   dict: {
-    instructions: [{
-      names: ['J', 'L', 'C', 'ｶｸｼﾞｸ', 'ﾁｮｸｾﾝ', 'ｴﾝｺ'], title: '移動命令',
-      variants: { J: '関節動作', ｶｸｼﾞｸ: '関節動作', L: '直線動作', ﾁｮｸｾﾝ: '直線動作', C: '円弧動作', ｴﾝｺ: '円弧動作' },
-      mods: [
-        { keys: ['FINE', 'ｲﾁｷﾞﾒ'], kind: 'flag', label: 'FINE（位置決め）', desc: '教示点で止まる' },
-        { re: NKF + '(?:CNT|ﾅﾒﾗｶ)(\\d+)', label: 'CNT（連続動作）', desc: '0〜100。大きいほど教示点を大きく丸めて通過' },
-        { re: NKF + 'ACC(\\d+)', label: 'ACC', desc: '加減速の倍率' },
-        { re: NKF + '(?:Tool_Offset)', kind: 'flag', label: 'Tool_Offset', desc: 'ツール座標系でのオフセット付き移動' },
-        { re: NKF + 'Offset', kind: 'flag', label: 'Offset', desc: '位置レジスタ分ずらして移動' },
-        { re: NKF + 'INC', kind: 'flag', label: 'INC', desc: '現在位置からの増分で移動' },
-        { re: NKF + 'ﾋﾞｼﾞｮﾝﾎｾｲ', kind: 'flag', label: 'ﾋﾞｼﾞｮﾝﾎｾｲ（VOFFSET）', desc: 'ビジョンレジスタの補正量を加えて移動' },
-        { re: NKF + '(?:Skip|ｽｷｯﾌﾟ)', kind: 'flag', label: 'Skip', desc: '条件成立で移動を打ち切って分岐' }
-      ]
-    }]
+    // match は、カナを英語に直して末尾の「;」を除いた文で調べる（explain 参照）。上から順に、最初に合ったものを使う
+    instructions: [
+      { names: ['J', 'L', 'C', 'ｶｸｼﾞｸ', 'ﾁｮｸｾﾝ', 'ｴﾝｺ'], title: '移動命令',
+        variants: { J: '関節動作', ｶｸｼﾞｸ: '関節動作', L: '直線動作', ﾁｮｸｾﾝ: '直線動作', C: '円弧動作', ｴﾝｺ: '円弧動作' },
+        match: '^(?:J|L)\\s+(\\S+)\\s+(\\S+)', say: '{1} へ{v}、{2}',
+        mods: FANUC_MOVE_MODS },
+      { names: [], title: '移動命令（円弧）', match: '^C\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)', say: '{1} を通って {2} へ円弧動作、{3}', desc: '円弧動作。経由点と終点の2点を使う', mods: FANUC_MOVE_MODS },
+      { match: '^UFRAME_NUM\\s*=\\s*(.+)$', title: 'ユーザ座標系の番号（UFRAME_NUM）', say: 'ユーザ座標系を {1} 番にする', desc: 'このあとの移動で使うユーザ座標系を選ぶ' },
+      { match: '^UTOOL_NUM\\s*=\\s*(.+)$', title: 'ツール座標系の番号（UTOOL_NUM）', say: 'ツール座標系を {1} 番にする', desc: 'このあとの移動で使うツール座標系（TCP）を選ぶ' },
+      { match: '^UFRAME\\[([^\\]]*)\\]\\s*=\\s*(.+)$', title: 'ユーザ座標系の設定（UFRAME）', say: 'ユーザ座標系 {1} 番を {2} にする', desc: '座標系そのものを書き換える' },
+      { match: '^UTOOL\\[([^\\]]*)\\]\\s*=\\s*(.+)$', title: 'ツール座標系の設定（UTOOL）', say: 'ツール座標系 {1} 番を {2} にする', desc: '座標系そのものを書き換える' },
+      { match: '^(DO|RO|SO|UO|F)\\[([^\\]]*)\\]\\s*=\\s*PULSE(?:\\s*,\\s*(\\S+))?$', title: '出力（パルス）', say: '{1}[{2}] をパルスで出す（{3}）', desc: '決めた時間だけ ON にして、OFF に戻す' },
+      { match: '^(DO|RO|GO|AO|SO|UO|F)\\[([^\\]]*)\\]\\s*=\\s*(.+)$', title: '出力', say: '{1}[{2}] を {3} にする', desc: '出力信号を ON/OFF する（GO・AO は値を出す）' },
+      { match: '^WAIT\\s+(\\S+)\\s*\\(sec\\)$', title: '時間待ち', say: '{1} 秒待つ', desc: '決めた時間だけ止まって待つ' },
+      { match: '^WAIT\\s+(.+?)\\s+TIMEOUT\\s*,\\s*LBL\\[([^\\]]*)\\]$', title: '条件待ち（時間切れあり）', say: '{1} になるまで待つ。時間切れなら LBL[{2}] へ', desc: '待つ時間の長さは、システム設定（待機命令時間制限）で決まる' },
+      { match: '^WAIT\\s+(.+)$', title: '条件待ち', say: '{1} になるまで待つ', desc: '条件が成立するまで次へ進まない' },
+      { match: '^IF\\s+(.+?)\\s+THEN$', title: '条件分岐（IF〜ENDIF）', say: '{1} なら、ENDIF（または ELSE）までを実行', desc: '条件が成立したときだけ、ブロックの中を実行する' },
+      { match: '^IF\\s+(.+?)\\s*,\\s*JMP\\s+LBL\\[([^\\]]*)\\]$', title: '条件分岐（IF）', say: '{1} なら LBL[{2}] へ飛ぶ', desc: '条件が成立したらラベルへ飛ぶ。成立しなければ次の行へ' },
+      { match: '^IF\\s+(.+?)\\s*,\\s*CALL\\s+(.+)$', title: '条件分岐（IF）', say: '{1} なら {2} を呼び出す', desc: '条件が成立したらプログラムを呼び出す' },
+      { match: '^IF\\s+(.+?)\\s*,\\s*(.+)$', title: '条件分岐（IF）', say: '{1} なら {2}', desc: '条件が成立したときだけ、後ろの命令を実行する' },
+      { match: '^ELSE$', title: 'ELSE', say: 'IF の条件が成立しなかったときは、ここから実行', desc: 'IF〜ENDIF の中の「そうでないとき」の部分' },
+      { match: '^ENDIF$', title: 'ENDIF', say: 'IF のブロックの終わり', desc: '' },
+      { match: '^SELECT\\s+(\\S+?)\\s*=\\s*([^,]+?)\\s*,\\s*(.+)$', title: '選択（SELECT）', say: '{1} が {2} なら {3}', desc: '値によって行き先を選ぶ。続く「=値,…」の行と ELSE の行も同じ SELECT の一部' },
+      { match: '^=\\s*([^,]+?)\\s*,\\s*(.+)$', title: '選択（SELECT の続き）', say: '{1} なら {2}', desc: '上の SELECT の続き' },
+      { match: '^ELSE\\s*,\\s*(.+)$', title: '選択（SELECT の ELSE）', say: 'どれでもなければ {1}', desc: '上の SELECT のどの値でもないとき' },
+      { match: '^JMP\\s+LBL\\[([^\\]]*)\\]$', title: 'ジャンプ', say: 'LBL[{1}] へ飛ぶ', desc: 'ラベルの行へ移る' },
+      { match: '^LBL\\[([^\\]]*)\\]$', title: 'ラベル', say: 'ラベル {1}（飛び先の目印）', desc: 'JMP LBL[ ] の飛び先。この行自体は何もしない' },
+      { match: '^CALL\\s+(.+)$', title: 'プログラム呼び出し', say: '{1} を呼び出す', desc: '呼び出したプログラムが終わると、次の行に戻ってくる' },
+      { match: '^RUN\\s+(.+)$', title: 'プログラムの同時実行（RUN）', say: '{1} を並行して動かす', desc: '呼び出し元は待たずに次の行へ進む' },
+      { match: '^R\\[([^\\]]*)\\]\\s*=\\s*(.+)$', title: '数値レジスタ', say: 'R[{1}] に {2} を入れる', desc: '数値レジスタに値や計算の結果を入れる' },
+      { match: '^PR\\[([^\\]]*)\\]\\s*=\\s*(.+)$', title: '位置レジスタ', say: 'PR[{1}] に {2} を入れる', desc: '位置レジスタ（またはその1つの要素）に値を入れる' },
+      { match: '^FOR\\s+(\\S+?)\\s*=\\s*(\\S+)\\s+TO\\s+(\\S+)$', title: 'くり返し（FOR）', say: '{1} を {2} から {3} まで 1 ずつ増やして、ENDFOR までをくり返す', desc: '' },
+      { match: '^FOR\\s+(\\S+?)\\s*=\\s*(\\S+)\\s+DOWNTO\\s+(\\S+)$', title: 'くり返し（FOR）', say: '{1} を {2} から {3} まで 1 ずつ減らして、ENDFOR までをくり返す', desc: '' },
+      { match: '^ENDFOR$', title: 'ENDFOR', say: 'FOR のくり返しの終わり', desc: '' },
+      { match: '^OVERRIDE\\s*=\\s*(.+)$', title: '速度の倍率（OVERRIDE）', say: '速度の倍率を {1} にする', desc: 'ペンダントのオーバライドを変える' },
+      { match: '^TIMER\\[([^\\]]*)\\]\\s*=\\s*(\\S+)$', title: 'プログラムタイマ', say: 'タイマ {1} を {2}', desc: 'START で計り始め、STOP で止め、RESET で 0 にする' },
+      { match: '^UALM\\[([^\\]]*)\\]$', title: 'ユーザアラーム', say: 'ユーザアラーム {1} を出して止める', desc: 'アラームの文は設定画面（ユーザアラーム）で決める' },
+      { match: '^MESSAGE\\[(.*)\\]$', title: 'メッセージ', say: '画面に「{1}」と出す', desc: 'ペンダントのユーザ画面に文を出す' },
+      { match: '^PAYLOAD\\[([^\\]]*)\\]$', title: '可搬重量', say: '可搬重量の設定を {1} 番にする', desc: 'ハンドやワークの重さの設定を切り替える' },
+      { match: '^SKIP CONDITION\\s+(.+)$', title: 'スキップ条件', say: 'スキップの条件を {1} にする', desc: 'このあとの Skip 付きの移動で使う条件' },
+      { match: '^END$', title: '終了', say: 'プログラムを終える（呼び出し元があれば戻る）', desc: '' },
+      { match: '^PAUSE$', title: '一時停止', say: 'プログラムを一時停止する', desc: '' },
+      { match: '^ABORT$', title: '強制終了', say: 'プログラムを強制終了する', desc: '' }
+    ]
   }
 };
 
+const YASKAWA_MOVE_VARIANTS = { MOVJ: '関節補間', MOVL: '直線補間', MOVC: '円弧補間', MOVS: 'スプライン補間' };
+const YASKAWA_MOVE_MODS = [
+  { key: 'VJ', kind: 'kv', label: 'VJ', desc: '関節速度（%）', say: '速度 {v}%' },
+  { key: 'V', kind: 'kv', label: 'V', desc: '直線・円弧の速度（ファイルの値は mm/sec）', say: '速度 {v}mm/sec' },
+  { key: 'VR', kind: 'kv', label: 'VR', desc: '姿勢の回転速度（deg/sec）' },
+  { key: 'PL', kind: 'kv', label: 'PL', desc: '位置決めレベル（0〜8）。0 は教示点で止まる', say: 'PL={v}' },
+  { key: 'ACC', kind: 'kv', label: 'ACC', desc: '加速度の調整' },
+  { key: 'DEC', kind: 'kv', label: 'DEC', desc: '減速度の調整' },
+  { re: '\\bUF#\\((\\d+)\\)', label: 'UF#', desc: 'ユーザ座標系の番号', say: 'ユーザ座標 {v}' },
+  { re: '\\+SFT\\s+(\\S+)', label: '+SFT', desc: 'シフト量（位置変数）を加えて移動', say: '{v} だけずらす' }
+];
 const P_YASKAWA = {
   id: 'yaskawa', name: '安川（JOB）', badge: '安川', skin: 'yaskawa', builtin: true,
   detect: { extRe: '^(?:jbi|job)$', headRe: '^\\s*/JOB' },
@@ -515,22 +583,34 @@ const P_YASKAWA = {
   },
   dict: {
     instructions: [
-      { names: ['MOVJ', 'MOVL', 'MOVC', 'MOVS'], title: '移動命令', variants: { MOVJ: '関節補間', MOVL: '直線補間', MOVC: '円弧補間', MOVS: 'スプライン補間' },
-        mods: [
-          { key: 'VJ', kind: 'kv', label: 'VJ', desc: '関節速度（%）' },
-          { key: 'V', kind: 'kv', label: 'V', desc: '直線・円弧の速度（ファイルの値は mm/sec）' },
-          { key: 'VR', kind: 'kv', label: 'VR', desc: '姿勢の回転速度（deg/sec）' },
-          { key: 'PL', kind: 'kv', label: 'PL', desc: '位置決めレベル（0〜8）。0 は教示点で止まる' },
-          { key: 'ACC', kind: 'kv', label: 'ACC', desc: '加速度の調整' },
-          { key: 'DEC', kind: 'kv', label: 'DEC', desc: '減速度の調整' },
-          { re: '\\bUF#\\((\\d+)\\)', label: 'UF#', desc: 'ユーザ座標系の番号' },
-          { re: '\\+SFT\\s+(\\S+)', label: '+SFT', desc: 'シフト量（位置変数）を加えて移動' }
-        ] },
-      { names: ['DOUT'], title: '出力', desc: '汎用出力信号の ON/OFF' },
-      { names: ['WAIT'], title: '待ち', desc: '入力信号などの条件が成立するまで待つ' },
-      { names: ['TIMER'], title: 'タイマ', desc: 'T= の秒数だけ待つ' },
-      { names: ['CALL'], title: 'ジョブ呼び出し', desc: 'JOB:名前 で別のジョブを呼ぶ' },
-      { names: ['JUMP'], title: 'ジャンプ', desc: '*ラベル または JOB:名前 へ飛ぶ。IF 条件を付けられる' },
+      // match・say：解説の列に出す短い文（explain 参照）。上から順に、最初に合ったものを使う
+      { names: [], title: '移動命令', variants: YASKAWA_MOVE_VARIANTS, match: '^MOV[JLCS]\\s+((?:P|BP|EX)\\d+)', say: '{1} へ{v}で移動', mods: YASKAWA_MOVE_MODS },
+      { names: ['MOVJ', 'MOVL', 'MOVC', 'MOVS'], title: '移動命令', variants: YASKAWA_MOVE_VARIANTS, match: '^MOV[JLCS]\\b', say: '{v}で移動', mods: YASKAWA_MOVE_MODS },
+      { names: ['DOUT'], title: '出力', desc: '汎用出力信号の ON/OFF', match: '^DOUT\\s+(\\S+)\\s+(\\S+)', say: '{1} を {2} にする' },
+      { names: [], title: '出力（パルス）', desc: '決めた時間だけ ON にして、OFF に戻す', match: '^PULSE\\s+(\\S+)(?:\\s+T=(\\S+))?', say: '{1} をパルスで出す（{2} 秒）' },
+      { names: [], title: '待ち（時間付き）', desc: '時間が過ぎると、条件が成立しなくても次へ進む（エラーにはならない）', match: '^WAIT\\s+(.+?)\\s+T=(\\S+)', say: '{1} になるまで待つ（最大 {2} 秒）' },
+      { names: ['WAIT'], title: '待ち', desc: '入力信号などの条件が成立するまで待つ', match: '^WAIT\\s+(.+)$', say: '{1} になるまで待つ' },
+      { names: ['TIMER'], title: 'タイマ', desc: 'T= の秒数だけ待つ', match: '^TIMER\\s+T=(\\S+)', say: '{1} 秒待つ' },
+      { names: [], title: 'ジョブ呼び出し（条件付き）', desc: '条件が成立したときだけ、別のジョブを呼ぶ', match: '^CALL\\s+JOB:(\\S+).*?\\sIF\\s+(.+)$', say: '{2} なら {1} を呼び出す' },
+      { names: ['CALL'], title: 'ジョブ呼び出し', desc: 'JOB:名前 で別のジョブを呼ぶ', match: '^CALL\\s+JOB:(\\S+)', say: '{1} を呼び出す' },
+      { names: [], title: 'ジャンプ（条件付き）', desc: '条件が成立したときだけ飛ぶ。成立しなければ次の行へ', match: '^JUMP\\s+(\\S+).*?\\sIF\\s+(.+)$', say: '{2} なら {1} へ飛ぶ' },
+      { names: ['JUMP'], title: 'ジャンプ', desc: '*ラベル または JOB:名前 へ飛ぶ。IF 条件を付けられる', match: '^JUMP\\s+(\\S+)', say: '{1} へ飛ぶ' },
+      { names: [], title: 'ラベル', desc: 'JUMP の飛び先。この行自体は何もしない', match: '^\\*(\\S+)', say: 'ラベル {1}（飛び先の目印）' },
+      { names: [], title: '代入（SET）', desc: '変数に値を入れる', match: '^SET\\s+(\\S+)\\s+(.+)$', say: '{1} に {2} を入れる' },
+      { names: [], title: '足し算（ADD）', desc: '', match: '^ADD\\s+(\\S+)\\s+(.+)$', say: '{1} に {2} を足す' },
+      { names: [], title: '引き算（SUB）', desc: '', match: '^SUB\\s+(\\S+)\\s+(.+)$', say: '{1} から {2} を引く' },
+      { names: [], title: '1 増やす（INC）', desc: '', match: '^INC\\s+(\\S+)$', say: '{1} を 1 増やす' },
+      { names: [], title: '1 減らす（DEC）', desc: '', match: '^DEC\\s+(\\S+)$', say: '{1} を 1 減らす' },
+      { names: [], title: '条件分岐（IF〜ENDIF）', desc: '条件が成立したときだけ、ブロックの中を実行する', match: '^(?:IFTHEN|IFTHENEXP)\\s+(.+)$', say: '{1} なら、ENDIF（または ELSE）までを実行' },
+      { names: [], title: 'ELSEIF', desc: '', match: '^(?:ELSEIF|ELSEIFEXP)\\s+(.+)$', say: 'そうでなくて {1} なら、ここから実行' },
+      { names: [], title: 'ELSE', desc: 'IF〜ENDIF の中の「そうでないとき」の部分', match: '^ELSE$', say: 'IF の条件が成立しなかったときは、ここから実行' },
+      { names: [], title: 'ENDIF', desc: '', match: '^ENDIF$', say: 'IF のブロックの終わり' },
+      { names: [], title: 'くり返し（WHILE）', desc: '', match: '^(?:WHILE|WHILEEXP)\\s+(.+)$', say: '{1} の間、ENDWHILE までをくり返す' },
+      { names: [], title: 'ENDWHILE', desc: '', match: '^ENDWHILE$', say: 'WHILE のくり返しの終わり' },
+      { names: [], title: 'NOP', desc: 'ジョブの最初に必ずある行', match: '^NOP$', say: 'ジョブの始まり（何もしない）' },
+      { names: [], title: 'RET', desc: '', match: '^RET\\b', say: '呼び出し元のジョブへ戻る' },
+      { names: [], title: 'PAUSE', desc: '', match: '^PAUSE\\b', say: '一時停止する' },
+      { names: [], title: 'END', desc: '', match: '^END$', say: 'ジョブの終わり' },
       { names: ['ARCON', 'ARCOF'], title: 'アーク', desc: '溶接の開始・終了' }
     ]
   }
@@ -742,7 +822,7 @@ function compile(p){
       skip: D.translate.skipRe ? rx(D.translate.skipRe) : null, keep: rx(D.translate.keepRe || '(\\[[^\\]]*\\])'),
       pairs: (D.translate.pairs || []).map(([a, b]) => [rx((D.translate.bound ? '(?<!' + D.translate.bound + ')' : '') + reEsc(a) + (D.translate.bound ? '(?!' + D.translate.bound + ')' : ''), 'g'), b])
     } : null,
-    dict: p.dict && p.dict.instructions ? p.dict.instructions.map((i) => ({ names: i.names || [], title: i.title || '', desc: i.desc || '', variants: i.variants || {}, mods: (i.mods || []).map((m) => ({ re: modRe(m), label: m.label || m.key || '', desc: m.desc || '' })) })) : null
+    dict: p.dict && p.dict.instructions ? p.dict.instructions.map((i) => ({ names: i.names || [], match: i.match ? safeRx(i.match) : null, say: i.say || '', title: i.title || '', desc: i.desc || '', variants: i.variants || {}, mods: (i.mods || []).map((m) => ({ re: modRe(m), label: m.label || m.key || '', desc: m.desc || '', say: m.say || '' })) })) : null
   };
   COMPILED.set(p, c); return c;
 }
@@ -1083,23 +1163,45 @@ function highlight(prog, text, ln){
   return head + spans(rest, h.tokens) + tail;
 }
 
-function rowHtml(prog, ln, i, sel, fx, marks){
+function rowHtml(prog, ln, i, sel, fx, marks, ex){
   const prof = prog.prof, ln0 = prof.lineNo || {};
   const no = String(ln.no).padStart(ln0.pad || 0, '0') + (ln0.suffix || '');
   const st = fx.stepCol ? '<span class="st">' + (ln.step != null ? '[' + String(ln.step).padStart(2, ' ') + ']' : '') + '</span>' : '';
   const ind = ln.indent ? (prof.indent || '  ').repeat(ln.indent) : '';
   const text = dispText(prog, ln, fx), body = marks ? markHtml(highlight(prog, text, ln), marks) : highlight(prog, text, ln);
-  return '<div class="row k-' + ln.kind + (ln.rowCls ? ' ' + ln.rowCls : '') + (sel ? ' sel' : '') + '" data-i="' + i + '"><span class="no">' + no + '</span>' + st + '<span class="tx">' + ind + body + '</span></div>';
+  return '<div class="row k-' + ln.kind + (ln.rowCls ? ' ' + ln.rowCls : '') + (sel ? ' sel' : '') + '" data-i="' + i + '"><span class="no">' + no + '</span>' + st + '<span class="tx">' + ind + body + '</span>' + (ex || '') + '</div>';
 }
 
 // 命令の説明（メーカー定義の dict から）
+// match（正規表現）があれば先にそれで探し、なければ行頭の言葉（names）で探す。
+// say は短い説明の文。{1}{2}… に match の ( ) の中身、{v} に variants の言葉が入る。付加項目の say は {v} にその値が入る。
+// FANUC はカナの命令を英語に直し、末尾の「;」を除いた文で match を調べる（names と付加項目は元の文のまま）。
+function exText(prog, ln){
+  let s = ln.text.trim();
+  if (prog.struct === 'fanuc-ls') s = s.replace(/;\s*$/, '').replace(FX_JP_RE, (m) => FX_JP_MAP.get(m)).replace(/\s+/g, ' ').trim();
+  return s;
+}
+const exFill = (tpl, g, v) => tpl.replace(/\{(\d+|v)\}/g, (m, k) => { const x = k === 'v' ? v : g[+k]; return x == null ? '' : String(x).trim(); })
+  .replace(/（\s*）|\(\s*\)/g, '').replace(/\s*、\s*(?=、|$)/g, '').replace(/\s{2,}/g, ' ').trim();
 function explain(prog, ln){
+  if (!ln || ln.kind === 'comment' || ln.kind === 'blank') return null;
   const dict = compile(prog.prof).dict; if (!dict) return null;
-  const head = (ln.text.trim().match(/^[^\s(]+/) || [''])[0];
-  const ins = dict.find((d) => d.names.includes(head)); if (!ins) return null;
-  const mods = [];
-  for (const m of ins.mods) { const r = m.re.exec(ln.text); if (r) mods.push({ label: m.label, value: r[1] !== undefined ? r[1] : r[0], desc: m.desc }); }
-  return { title: ins.title, desc: (ins.variants[head] ? ins.variants[head] + '。' : '') + ins.desc, mods };
+  const t = exText(prog, ln), head = (ln.text.trim().match(/^[^\s(]+/) || [''])[0], chead = (t.match(/^[^\s(]+/) || [''])[0];
+  let ins = null, g = null;
+  for (const d of dict) { if (d.match) { const m = d.match.exec(t); if (m) { ins = d; g = m; break; } } }
+  if (!ins) ins = dict.find((d) => d.names.includes(head) || d.names.includes(chead));
+  if (!ins) return null;
+  const variant = ins.variants[head] || ins.variants[chead] || '';
+  const mods = [], says = [];
+  for (const m of ins.mods) {
+    const r = m.re.exec(ln.text); if (!r) continue;
+    const value = r[1] !== undefined ? r[1] : r[0];
+    mods.push({ label: m.label, value, desc: m.desc });
+    if (m.say) says.push(exFill(m.say, [], value));
+  }
+  const say = (g && ins.say ? [exFill(ins.say, g, variant)].concat(says).filter(Boolean).join('、') : (variant || ins.title))
+    .replace(/\s+OREXP\s+/g, ' または ').replace(/\s+ANDEXP\s+/g, ' かつ ');   // 安川の式のつなぎ
+  return { title: ins.title, say, desc: (variant ? variant + '。' : '') + ins.desc, mods };
 }
 
 function normName(s){ return String(s).normalize('NFKC').toLowerCase().replace(/\.(ls|jbi|job|tp|\d+)$/, ''); }
@@ -1403,7 +1505,7 @@ function flowToProgram(flow, makerId, tpl, gopts){
 }
 // ============ 編集（追加・削除・複製・移動）と、ファイルへの書き戻し ============
 // 画面に出している行（p.lines）を編集して、ヘッダ・位置の部分は元のまま使って書き戻す。
-const snapLines = (p) => p.lines.map((l) => ({ text: l.text, raw: l.raw ? l.raw.slice() : null, cOrig: l.cOrig == null ? null : l.cOrig }));
+const snapLines = (p) => p.lines.map((l) => ({ text: l.text, raw: l.raw ? l.raw.slice() : null, cOrig: l.cOrig == null ? null : l.cOrig, memo: l.memo || null }));
 function editInit(p){ if (!p.edit) p.edit = { undo: [], redo: [], dirty: false }; return p.edit; }
 function editPush(p){ const e = editInit(p); e.undo.push(snapLines(p)); if (e.undo.length > 200) e.undo.shift(); e.redo = []; e.dirty = true; }
 function refreshLines(p){
@@ -1417,9 +1519,11 @@ function refreshLines(p){
     });
   }
 }
-function editRestore(p, snap){ p.lines = snap.map((s) => { const l = { text: s.text }; if (s.raw) l.raw = s.raw.slice(); if (s.cOrig != null) l.cOrig = s.cOrig; return l; }); refreshLines(p); }
-function editUndo(p){ const e = p.edit; if (!e || !e.undo.length) return false; e.redo.push(snapLines(p)); editRestore(p, e.undo.pop()); return true; }
-function editRedo(p){ const e = p.edit; if (!e || !e.redo.length) return false; e.undo.push(snapLines(p)); editRestore(p, e.redo.pop()); return true; }
+function editRestore(p, snap){ p.lines = snap.map((s) => { const l = { text: s.text }; if (s.raw) l.raw = s.raw.slice(); if (s.cOrig != null) l.cOrig = s.cOrig; if (s.memo) l.memo = s.memo; return l; }); refreshLines(p); }
+function editUndo(p){ const e = p.edit; if (!e || !e.undo.length) return false; e.redo.push(snapLines(p)); memoKeep(p, () => editRestore(p, e.undo.pop())); return true; }
+function editRedo(p){ const e = p.edit; if (!e || !e.redo.length) return false; e.undo.push(snapLines(p)); memoKeep(p, () => editRestore(p, e.redo.pop())); return true; }
+// 元に戻す・やり直しの後も、いま書いてあるメモは中身の同じ行に残す（メモは元に戻すの対象にしない）
+function memoKeep(p, fn){ const now = memoNotes(p).filter((n) => !n.lost), orph = p.memoOrphans || []; fn(); memoApply(p, now); p.memoOrphans = orph; }
 
 // 文字列から行を作る。FANUC は続き行（「:」で始まる行）を含む複数行の原文も受け付ける
 function lineFromRaw(p, rawStr){
@@ -1435,7 +1539,7 @@ function editMove(p, from, count, dir){
   const to = from + dir; if (to < 0 || to + count > p.lines.length) return false;
   editPush(p); const seg = p.lines.splice(from, count); p.lines.splice(to, 0, ...seg); refreshLines(p); return true;
 }
-function editSetText(p, i, rawStr){ editPush(p); const nl = lineFromRaw(p, rawStr); if (p.lines[i].cOrig != null) nl.cOrig = p.lines[i].cOrig; p.lines[i] = nl; refreshLines(p); }
+function editSetText(p, i, rawStr){ editPush(p); const nl = lineFromRaw(p, rawStr); if (p.lines[i].cOrig != null) nl.cOrig = p.lines[i].cOrig; if (p.lines[i].memo) nl.memo = p.lines[i].memo; p.lines[i] = nl; refreshLines(p); }
 
 // ブロック（IF…ENDIF など）の範囲。開始の行から終わりの行までの行数を返す（ブロックでなければ 1）
 const BLOCKS = {
@@ -3086,15 +3190,18 @@ function renderOpts(){
     o.choices.map((ch) => '<button data-v="' + esc(ch.v) + '"' + (optVal(p.prof, o, state.opts) === ch.v ? ' class="on"' : '') + '>' + esc(ch.label) + '</button>').join('') + '</span></label>').join('');
 }
 
-function rowsHtml(p, fx){
+function lineHtml(p, ln, i, fx){
   const mk = state.find && state.find.map;
-  return p.lines.map((ln, i) => detMark(p, ln, rowHtml(p, ln, i, i === state.sel, fx, mk && mk.get(i)))).join('') +
+  return detMark(p, ln, rowHtml(p, ln, i, i === state.sel, fx, mk && mk.get(i), state.ex.on ? exCell(p, ln) : ''));
+}
+function rowsHtml(p, fx){
+  return p.lines.map((ln, i) => lineHtml(p, ln, i, fx)).join('') +
     (p.struct === 'fanuc-ls' ? '<div class="endrow" title="ペンダントが最後に出す表示です（ファイルには書かれていません）">' + (fanucIsJp(p) ? '[ｼｭｳﾘｮｳ]' : '[End]') + '</div>' : '');
 }
 function renderScreen(){
   const p = curProg(), scr = $('#screen');
   const fqa = document.activeElement && document.activeElement.id === 'fq' ? document.activeElement : null, fqPos = fqa ? [fqa.selectionStart, fqa.selectionEnd] : null;
-  $('#cmp-open').classList.toggle('on', !!state.cmp); $('#run-open').classList.toggle('on', !!state.run);
+  $('#cmp-open').classList.toggle('on', !!state.cmp); $('#run-open').classList.toggle('on', !!state.run); $('#ex-open').classList.toggle('on', !!state.ex.on && !state.cmp && !state.run);
   if (state.cmp) return renderCompare();
   if (state.run) return renderRun();
   if (!p) {
@@ -3104,11 +3211,11 @@ function renderScreen(){
   }
   const fx = curFx();
   if (state.find.open) findCompute();
-  scr.className = [p.prof.skin || 'plain'].concat(fx.cls).join(' ');
+  scr.className = [p.prof.skin || 'plain'].concat(fx.cls, state.ex.on ? ['excol'] : []).join(' ');
   const unit = fx.speed ? '　V: ' + (p.prof.options.flatMap((o) => o.choices).find((c) => c.speed === fx.speed) || {}).label : '';
-  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' + editBarHtml(p) +
+  scr.innerHTML = '<div class="bar"><span>' + esc(p.name || p.fname) + (p.comment ? '　' + esc(p.comment) : '') + '</span><span id="pos"></span></div>' + editBarHtml(p) + exBarHtml(p) +
     findBarHtml() + '<div id="rows" tabindex="0">' + rowsHtml(p, fx) + '</div>' +
-    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + '　Ctrl+F：検索' + esc(unit) + '</div>';
+    '<div class="hint">Enter：JUMP・CALL先へ　Esc：戻る' + (EDITABLE(p) ? '　Insert：命令を追加　Delete：削除　F2：行を編集　Ctrl+Z：元に戻す' : '') + '　Ctrl+F：検索' + (state.ex.on && state.ex.memo ? '　M：メモ' : '') + esc(unit) + '</div>';
   setSel(state.sel, true);
   if (state.lineEdit) { const el = $('#edl-in'); if (el) { el.focus(); el.select(); } }
   else if (fqPos && $('#fq')) { const q = $('#fq'); q.focus(); q.setSelectionRange(fqPos[0], fqPos[1]); }
@@ -3224,6 +3331,144 @@ function setSel(i, scroll){
   renderSide();
 }
 
+// ============ 解説の列とメモ ============
+// 各行の右に、自動の説明（explain の say）と、自分で書くメモを並べる。
+// メモは行（ln.memo）に持ち、「プログラム名.memo.json」に保存する。プログラムのファイルには書かない。
+// 行の番号ではなく「行の中身」で結び付けるので、行を足したり消したりしても、なるべくずれない。
+state.ex = { on: false, auto: true, memo: true };
+try { Object.assign(state.ex, JSON.parse(localStorage.getItem('tpn-ex') || '{}')); } catch (e) {}
+const saveEx = () => { try { localStorage.setItem('tpn-ex', JSON.stringify(state.ex)); } catch (e) {} };
+state.memoPend = [];   // 対応するプログラムがまだ開かれていないメモ
+
+function exCell(p, ln){
+  const o = state.ex; let a = '', m = '';
+  if (o.auto) {
+    const e = explain(p, ln), fx = curFx();
+    let say = e ? e.say : '';
+    if (say && fx && fx.names && compile(p.prof).nameRefs.length) say = applyNames(p.prof, say, state.names);   // 画面と同じく、信号・変数を名前で
+    a = '<span class="ex-a">' + esc(say) + '</span>';
+  }
+  if (o.memo) m = '<span class="ex-m">' + esc(ln.memo || '') + '</span>';
+  return '<span class="ex' + (o.auto && o.memo ? '' : ' one') + '">' + a + m + '</span>';
+}
+const memoCount = (p) => p.lines.filter((l) => l.memo).length;
+function exBarHtml(p){
+  if (!state.ex.on) return '';
+  const o = state.ex, n = memoCount(p), lost = (p.memoOrphans || []).length;
+  const ck = (k, label) => '<label><input type="checkbox" data-exo="' + k + '"' + (o[k] ? ' checked' : '') + '> ' + label + '</label>';
+  return '<div class="tb exbar">' + ck('auto', '自動の説明') + ck('memo', 'メモ') + '<span class="sp"></span>' +
+    '<span class="cnt">メモ ' + n + ' 件' + (lost ? '（合う行がないもの ' + lost + ' 件）' : '') + '</span>' + (p.memoDirty ? '<span class="dirty">未保存</span>' : '') +
+    '<button class="tb-b" data-memo="open" title="プログラム名.memo.json を開きます">メモを開く</button>' +
+    '<button class="tb-b" data-memo="save" title="メモを「' + escA(memoFileName(p)) + '」に保存します">メモを保存</button></div>';
+}
+function exBarUpdate(p){ const b = document.querySelector('#screen .exbar'); if (b) b.outerHTML = exBarHtml(p); }
+function refreshRow(p, i){
+  const rows = $('#rows'), el = rows && rows.children[i]; if (!el || !p.lines[i]) return;
+  const t = document.createElement('div'); t.innerHTML = lineHtml(p, p.lines[i], i, curFx()); el.replaceWith(t.firstChild);
+}
+function memoSet(p, i, v){
+  const ln = p.lines[i]; if (!ln) return;
+  v = String(v).replace(/[\r\n\t]+/g, ' ').trim();
+  if ((ln.memo || '') === v) return;
+  if (v) ln.memo = v; else delete ln.memo;
+  p.memoDirty = true; exBarUpdate(p);
+}
+// その行のメモを、その場で書く。Enter：決定　Esc：やめる　Tab／Shift+Tab：決定して次／前の行へ
+function memoEdit(i){
+  const p = curProg(); if (!p || !state.ex.on || !state.ex.memo || state.cmp || state.run) return;
+  setSel(i, true);
+  const row = $('#rows').children[i], m = row && row.querySelector('.ex-m'); if (!m) return;
+  const inp = document.createElement('input');
+  inp.className = 'ex-in'; inp.value = p.lines[i].memo || ''; inp.spellcheck = false; inp.placeholder = 'Enter：決定　Esc：やめる　Tab：次の行';
+  m.replaceWith(inp); inp.focus();
+  let done = false;
+  const fin = (ok, go) => {
+    if (done) return; done = true;
+    if (ok) memoSet(p, i, inp.value);
+    refreshRow(p, i); renderSide();
+    const j = i + (go || 0);
+    if (go && j >= 0 && j < p.lines.length) return memoEdit(j);
+    const r = $('#rows'); if (r) r.focus({ preventScroll: true });
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation(); if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); fin(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); fin(false); }
+    else if (e.key === 'Tab') { e.preventDefault(); fin(true, e.shiftKey ? -1 : 1); }
+  });
+  inp.addEventListener('blur', () => fin(true));
+}
+
+// ---- メモのファイル（tpn-memo/1） ----
+const memoKey = (t) => String(t).trim().replace(/\s+/g, ' ');
+const memoFileName = (p) => baseOf(p.fname) + '.memo.json';
+// 同じ中身の行が何行もあるときは、何番目か（nth）も残す
+function memoNotes(p){
+  const seen = {}, out = [];
+  p.lines.forEach((ln) => { const k = memoKey(ln.text); seen[k] = (seen[k] || 0) + 1; if (ln.memo) out.push({ no: ln.no, line: k, nth: seen[k], memo: ln.memo }); });
+  return out.concat(p.memoOrphans || []);
+}
+function memoApply(p, notes){
+  const idx = new Map();
+  p.lines.forEach((ln, i) => { const k = memoKey(ln.text); if (!idx.has(k)) idx.set(k, []); idx.get(k).push(i); });
+  let hit = 0; const lost = [];
+  for (const n of notes || []) {
+    if (!n || typeof n.memo !== 'string' || !n.memo.trim()) continue;
+    const c = idx.get(memoKey(n.line || '')) || [];
+    let i = c[(+n.nth || 1) - 1];
+    if (i == null && c.length) i = c.reduce((b, j) => (Math.abs(p.lines[j].no - n.no) < Math.abs(p.lines[b].no - n.no) ? j : b), c[0]);   // 同じ中身の行のうち、番号が近いもの
+    if (i == null) { lost.push({ no: n.no, line: String(n.line || ''), nth: +n.nth || 1, memo: n.memo, lost: true }); continue; }
+    p.lines[i].memo = n.memo.trim(); hit++;
+  }
+  p.memoOrphans = lost;
+  return { hit, lost: lost.length };
+}
+const memoDoc = (p) => ({ format: 'tpn-memo/1', app: 'T-PenNyar', program: p.name || '', file: p.fname, maker: p.prof.id, saved: new Date().toISOString(), notes: memoNotes(p) });
+// Chrome・Edge は保存先を選べる（2回目からは同じファイルに上書き）。ほかのブラウザはダウンロード
+async function memoSave(p){
+  if (!p) return;
+  const text = JSON.stringify(memoDoc(p), null, 2), name = memoFileName(p);
+  let where = name;
+  if (window.showSaveFilePicker) {
+    try {
+      const h = p.memoHandle || await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'T-PenNyar のメモ', accept: { 'application/json': ['.json'] } }] });
+      const w = await h.createWritable(); await w.write(text); await w.close(); p.memoHandle = h; where = h.name;
+    } catch (e) { if (e && e.name === 'AbortError') return; p.memoHandle = null; download(name, text); where = name + '（ダウンロード）'; }
+  } else { download(name, text); where = name + '（ダウンロード）'; }
+  p.memoDirty = false; exBarUpdate(p);
+  toast('メモを ' + memoNotes(p).length + ' 件保存しました：' + where);
+}
+const memoFor = (o, fname, p) => {
+  const keys = [o.file, o.program, String(fname || '').replace(/\.memo\.json$/i, '')].filter(Boolean).map(normName);
+  return keys.includes(normName(p.fname)) || (!!p.name && keys.includes(normName(p.name)));
+};
+function memoAttach(p, o, fname){
+  if (p.memoDirty && !confirm('「' + p.fname + '」のメモは保存していません。「' + fname + '」のメモに入れ替えますか？')) return;
+  p.lines.forEach((l) => { delete l.memo; });
+  const r = memoApply(p, o.notes); p.memoDirty = false; p.memoHandle = null;
+  if (!state.ex.on) { state.ex.on = true; saveEx(); }   // メモを開いたら、解説の列を出す
+  if (p === curProg()) { renderScreen(); renderSide(); }
+  toast('「' + (p.name || p.fname) + '」にメモを ' + r.hit + ' 件付けました（' + fname + '）。' + (r.lost ? '合う行がないものが ' + r.lost + ' 件あります（保存すると、そのまま残します）。' : ''));
+}
+function memoLoad(o, fname){
+  if (!Array.isArray(o.notes)) return toast(fname + ' は、メモのファイルとして読めません。');
+  const cur = curProg(), p = cur && memoFor(o, fname, cur) ? cur : state.progs.find((q) => memoFor(o, fname, q));
+  if (p) return memoAttach(p, o, fname);
+  state.memoPend = state.memoPend.filter((x) => x.fname !== fname).concat([{ o, fname }]);
+  toast('「' + fname + '」のメモは、プログラム「' + (o.program || o.file || '') + '」を開いたときに付けます。');
+}
+// 開いたプログラムに、待っていたメモ・読み込み直す前のメモを付ける
+function memoOnOpen(p, old){
+  if (old && (memoCount(old) || (old.memoOrphans || []).length)) { memoApply(p, memoNotes(old)); p.memoDirty = old.memoDirty; p.memoHandle = old.memoHandle; return; }
+  const k = state.memoPend.findIndex((x) => memoFor(x.o, x.fname, p));
+  if (k >= 0) { const x = state.memoPend.splice(k, 1)[0]; const r = memoApply(p, x.o.notes); if (!state.ex.on) { state.ex.on = true; saveEx(); } toast('「' + (p.name || p.fname) + '」にメモを ' + r.hit + ' 件付けました（' + x.fname + '）。'); }
+}
+document.addEventListener('change', (e) => {
+  const k = e.target.dataset && e.target.dataset.exo; if (!k) return;
+  state.ex[k] = e.target.checked; saveEx(); renderScreen();
+});
+$('#memo-file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+
 function posCard(p, ln){
   if (!ln) return '';
   const refs = ln.posRefs || [];
@@ -3295,8 +3540,11 @@ function renderSide(){
   if (ln && ln.nav) nav = '<div class="card"><h2>この行の飛び先</h2><div>' + (ln.nav.type === 'label' ? 'ラベル ' : 'プログラム ') + esc(ln.nav.key) + '</div><div class="note">Enter（ダブルクリック）で移動</div></div>';
   let ex = '';
   const e = ln && explain(p, ln);
-  if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
-    (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + '</div>';
+  const memo = ln && ln.memo ? '<div style="margin-top:6px;color:#0B5CC4">メモ：' + esc(ln.memo) + '</div>' : '';
+  if (e) ex = '<div class="card"><h2>この行の説明</h2><div><b>' + esc(e.title) + '</b></div>' + (e.say && e.say !== e.title ? '<div style="margin-top:2px">' + esc(e.say) + '</div>' : '') +
+    (e.desc ? '<div class="note" style="margin-top:2px">' + esc(e.desc) + '</div>' : '') +
+    (e.mods.length ? '<div class="mods" style="margin-top:8px">' + e.mods.map((m) => '<b>' + esc(m.label) + '</b><i>' + esc(m.value) + '</i><span>' + esc(m.desc) + '</span>').join('') + '</div>' : '') + memo + '</div>';
+  else if (memo) ex = '<div class="card"><h2>この行の説明</h2>' + memo + '</div>';
   el.innerHTML = findCard() + flowCard(p) + editCard(p) + tplCard(p) + posCard(p, ln) + nm + ex + nav + '<div class="card"><h2>プログラム情報</h2><dl class="kv">' + info.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(String(v)) + '</dd>').join('') + '</dl></div>';
 }
 
@@ -3329,6 +3577,7 @@ function addProgram(fname, buf, keep){
   if (/^\s*\{/.test(text)) {   // JSON：SequenNyar から書き出した共通の命令列
     let o = null; try { o = JSON.parse(text); } catch (e) {}
     if (o && o.format === 'tpn-flow/1') return addFlow(o, fname);
+    if (o && o.format === 'tpn-memo/1') return memoLoad(o, fname);
     if (o && (o.keywords || o.categories || Array.isArray(o))) return toast('これは SequenNyar のメーカー設定です。「メーカー設定」→「SequenNyar のメーカー設定を読み込む」で開いてください。');
   }
   const nf = nameFileKind(fname);
@@ -3349,6 +3598,7 @@ function addProgram(fname, buf, keep){
   const p = parseProgram(text, fname, prof);
   if (keep && twins) p.dup = twins + 1; else if (same >= 0) p.dup = state.progs[same].dup;
   p.enc = enc; p.srcText = text; p.encoding = enc; p.eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  memoOnOpen(p, same >= 0 ? state.progs[same] : null);
   if (same >= 0) state.progs[same] = p; else state.progs.push(p);
   state.cur = same >= 0 ? same : state.progs.length - 1;
   state.sel = 0; state.back = [];
@@ -3565,6 +3815,9 @@ document.addEventListener('click', (e) => {
   const t = e.target;
   if (t.id === 'cmp-open') { state.run = null; toggleCompare(); }
   else if (t.id === 'run-open') { state.cmp = null; toggleRun(); }
+  else if (t.id === 'ex-open') { leaveModes(); state.ex.on = !state.ex.on; saveEx(); renderScreen(); renderSide(); }
+  else if (t.dataset && t.dataset.memo === 'open') $('#memo-file').click();
+  else if (t.dataset && t.dataset.memo === 'save') memoSave(curProg());
   else if (state.cmp && cmpClick(t)) return;
   else if (state.run && runClick(t)) return;
   else if (t.id === 'open') { leaveModes(); renderScreen(); renderSide(); $('#file').click(); }
@@ -3597,13 +3850,16 @@ document.addEventListener('click', (e) => {
   else if (t.dataset && t.dataset.x != null) {
     const i = +t.dataset.x;
     if (isDirty(state.progs[i]) && !confirm('「' + state.progs[i].fname + '」は編集中です。閉じると、編集した内容は失われます（書き出していない場合）。閉じますか？')) return;
+    if (state.progs[i].memoDirty && !confirm('「' + state.progs[i].fname + '」のメモは保存していません。閉じると、メモは失われます。閉じますか？')) return;
     leaveModes(); state.progs.splice(i, 1); state.back = [];
     state.cur = Math.min(state.cur, state.progs.length - 1); if (i < state.cur) state.cur--; state.sel = 0; render(); e.stopPropagation();
   } else if (t.closest('.tab')) { leaveModes(); state.cur = +t.closest('.tab').dataset.i; state.sel = 0; render(); }
   else if (t.closest('.seg[data-opt] button')) { state.opts[t.closest('.seg').dataset.opt] = t.dataset.v; saveOpts(); renderOpts(); renderScreen(); }
+  else if (t.closest('.ex-in')) return;
+  else if (t.closest('.ex-m') && t.closest('.row')) memoEdit(+t.closest('.row').dataset.i);
   else if (t.closest('.row')) { setSel(+t.closest('.row').dataset.i); const r = $('#rows'); if (r) r.focus({ preventScroll: true }); if (t.closest('u.det')) openDetail(); }
 });
-document.addEventListener('dblclick', (e) => { if (!state.cmp && !state.run && e.target.closest('.row')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
+document.addEventListener('dblclick', (e) => { if (!state.cmp && !state.run && e.target.closest('.row') && !e.target.closest('.ex-m,.ex-in')) { setSel(+e.target.closest('.row').dataset.i); activate(); } });
 $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 $('#flow-file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
 // メーカー設定のフォーム：入力するたびに pmWork へ書き込む（再描画はしない）
@@ -3641,6 +3897,7 @@ window.addEventListener('keydown', (e) => {
     if (e.altKey && e.key === 'ArrowUp') { e.preventDefault(); return editAction('up'); }
     if (e.altKey && e.key === 'ArrowDown') { e.preventDefault(); return editAction('down'); }
   }
+  if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !e.altKey && state.ex.on && state.ex.memo) { e.preventDefault(); return memoEdit(state.sel); }
   const rows = $('#rows'); const page = rows ? Math.max(1, Math.floor(rows.clientHeight / (rows.children[0] ? rows.children[0].offsetHeight : 22)) - 1) : 10;
   const n = curProg().lines.length;
   const k = { ArrowDown: () => setSel(state.sel + 1, true), ArrowUp: () => setSel(state.sel - 1, true), PageDown: () => setSel(state.sel + page, true), PageUp: () => setSel(state.sel - page, true),
@@ -3855,7 +4112,7 @@ function editCard(p){
     if (e.target.id !== 'edl-in') return;
     if (e.key === 'Enter') { e.preventDefault(); finishLineEdit(curProg(), true); } else if (e.key === 'Escape') { e.preventDefault(); finishLineEdit(curProg(), false); }
   });
-  window.addEventListener('beforeunload', (e) => { if (state.progs.some(isDirty)) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', (e) => { if (state.progs.some((q) => isDirty(q) || q.memoDirty)) { e.preventDefault(); e.returnValue = ''; } });
 })();
 
 // ---- サンプル（このアプリ用に作った架空のデータ） ----
@@ -4361,15 +4618,16 @@ async function addTp(fname, buf, keep){
 async function openFolder(list){
   if (state.bulk) return;
   const byPath = (a, b) => a.path.split('/').length - b.path.split('/').length || a.path.localeCompare(b.path);
-  const names = [], progs = [], stem = (p) => p.replace(/\.[^./]*$/, '').toLowerCase(), hasLs = new Set();
+  const names = [], progs = [], memos = [], stem = (p) => p.replace(/\.[^./]*$/, '').toLowerCase(), hasLs = new Set();
   for (const e of list.slice().sort(byPath)) {
     const n = e.file.name; if (/^-bck/i.test(n)) continue;   // コントローラの編集用の一時ファイル
-    if (/^(numreg|posreg)\.vr$/i.test(n) || /^diocfgsv\.io$/i.test(n)) names.push(e);
+    if (/\.memo\.json$/i.test(n)) memos.push(e);
+    else if (/^(numreg|posreg)\.vr$/i.test(n) || /^diocfgsv\.io$/i.test(n)) names.push(e);
     else if (/^(ioname|varname)\.dat$/i.test(n)) names.push(e);
     else if (/\.(ls|jbi|tp|\d{3})$/i.test(n)) { progs.push(e); if (/\.ls$/i.test(n)) hasLs.add(stem(e.path)); }
   }
   const load = progs.filter((e) => !(/\.tp$/i.test(e.file.name) && hasLs.has(stem(e.path))));   // 同じ名前の .LS があれば、そちらを使う
-  if (!load.length && !names.length) return toast('このフォルダには、読み込めるファイル（.LS・.TP・.JBI・名称のファイル）がありませんでした。');
+  if (!load.length && !names.length && !memos.length) return toast('このフォルダには、読み込めるファイル（.LS・.TP・.JBI・名称のファイル）がありませんでした。');
   if (load.length > 200 && !confirm('プログラムが ' + load.length + ' 本あります。全部開くと時間がかかり、タブがとても多くなります。開きますか？')) return;
   leaveModes(); toast('読み込んでいます…（' + load.length + ' 本）');
   await new Promise((r) => setTimeout(r, 30));
@@ -4383,6 +4641,9 @@ async function openFolder(list){
       const buf = await e.file.arrayBuffer();
       if (vrIsFile(k)) vrLoad(e.file.name, buf); else addProgram(e.file.name, buf);
     }
+    for (const e of memos) {   // メモは先に読んでおき、対応するプログラムを開いたときに付ける（memoOnOpen）
+      try { addProgram(e.file.name, await e.file.arrayBuffer()); } catch (x) { msgs.push(e.path + ' を読めませんでした。'); }
+    }
     for (const e of load) {
       try {
         const buf = await e.file.arrayBuffer();
@@ -4394,7 +4655,9 @@ async function openFolder(list){
   if (state.progs.length > before) { state.cur = before; state.sel = 0; state.back = []; }
   render();
   const added = state.progs.length - before, bad = msgs.filter((m) => /読めません|判定できません/.test(m)).length;
+  const memoLeft = memos.filter((e) => state.memoPend.some((x) => x.fname === e.file.name)).length;
   toast('フォルダから、プログラム ' + added + ' 本' + (used.size ? 'と名称ファイル ' + used.size + ' 件（' + [...used.values()].join('、') + '）' : '') + 'を読み込みました。' +
+    (memos.length ? 'メモ ' + (memos.length - memoLeft) + ' 本を付けました' + (memoLeft ? '（' + memoLeft + ' 本は、対応するプログラムがありません）' : '') + '。' : '') +
     (bad ? '読めなかったものが ' + bad + ' 件あります。' : '') + (extra.length ? '同じ種類の名称ファイルがほかに ' + extra.length + ' 件あり、使っていません（ロボットごとのフォルダを選ぶと確実です）。' : ''));
 }
 // showDirectoryPicker（Chrome・Edge）で選んだフォルダを、下の階層まで集める
