@@ -616,6 +616,27 @@ const P_YASKAWA = {
   }
 };
 
+// NACHI の MOVEX の付加項目（補間の種類ごとの説明で共通）。say は、解説の列に出す短い言葉（{v} に値が入る）
+const NACHI_MOVE_DESC = 'ロボットを教示点まで動作させる基本の命令。1つ1つが教示点に相当する';
+const NACHI_MOVE_MODS = [
+  { key: 'A', kind: 'kv', label: 'A（アキュラシー）', desc: '内回り動作の精度 1〜8。1P〜8P のように P を付けると内回りせず、教示点で一時停止（位置決め）', say: 'A={v}' },
+  { key: 'AP', kind: 'kv', label: 'AP（アキュラシー・位置決め）', desc: 'MOVEX 変数対応が有効なときの、位置決め付きのアキュラシー', say: 'AP={v}' },
+  { key: 'AC', kind: 'kv', label: 'AC（加速度）', desc: '0〜3 の加速度レベル。省略は 0' },
+  { key: 'SM', kind: 'kv', label: 'SM（滑らか）', desc: '0〜3 の滑らかレベル。省略は 0' },
+  { key: 'F', kind: 'flag', label: 'F（ファインモーション）', desc: '有効（オプション機能）' },
+  { key: 'HM', kind: 'flag', label: 'HM（協調）', desc: '協調動作を有効にする', say: '協調動作' },
+  { keys: ['M1X', 'M1J', 'M1E', 'M2X', 'M2J', 'M2E', 'M3X', 'M3J', 'M3E'], kind: 'flag', label: 'メカニズム指定', desc: 'メカニズム番号と位置の形式。X=直交座標、J=各軸角度、E=エンコーダ値' },
+  { keys: ['P', 'L', 'C1', 'C2', 'LE', 'C1E', 'C2E'], kind: 'flag', label: '補間の種類', desc: 'P=各軸補間、L=直線、C1/C2=円弧（経由点/終点）、LE/C1E/C2E=瞬間ツール座標系の補間' },
+  { re: '(?<![A-Za-z0-9=])(P\\d+)(?![\\w!%])', label: '位置（ポーズ変数）', desc: '教示点。USE n で選んだポーズファイルの番号' },
+  { re: '(?<![A-Za-z0-9ｦ-ﾟ])S=(\\d[\\d.]*)(?![\\w.])', label: 'S（線速度）', desc: '1.0〜5000 mm/s。変数も指定できる（例 S=V16!）', say: '速度 {v}mm/s' },
+  { re: '(?<![A-Za-z0-9ｦ-ﾟ])S=([A-Za-z][^,\\s)]*)', label: 'S（線速度）', desc: '1.0〜5000 mm/s。変数も指定できる（例 S=V16!）', say: '速度 {v}（変数）' },
+  { key: 'T', kind: 'kv', label: 'T（移動時間）', desc: '0.01〜100 秒', say: '{v} 秒で' },
+  { key: 'R', kind: 'kv', label: 'R（能力指定）', desc: '1.0〜100 %', say: '能力 {v}%' },
+  { key: 'D', kind: 'kv', label: 'D（手首姿勢変更速度）', desc: '1〜500 deg/s' },
+  { key: 'H', kind: 'kv', label: 'H（ツール番号）', desc: '1〜32', say: 'ツール {v}' },
+  { key: 'MS', kind: 'flag', label: 'MS（速度基準指定）', desc: '速度の基準になるメカニズム。記述の最後に書く' },
+  { key: 'CONF', kind: 'kv', label: 'CONF（コンフィグ）', desc: 'ijkl：i=FLIP/NONFLIP、j=ABOVE/BELOW、k=LEFTY/RIGHTY、l=フランジ軸の回転方向' }
+];
 const P_NACHI = {
   id: 'nachi', name: 'NACHI（FD）', badge: 'NACHI', skin: 'nachi', builtin: true,
   detect: { extRe: '^\\d+$', headRe: '^(?:REM\\s+"|\\*Start)', notRe: '^\\[[A-Z_]+\\]|[\\x00-\\x08]' },
@@ -651,37 +672,44 @@ const P_NACHI = {
       { re: '\\bTHEN\\b', cls: 'c-fl' }
     ]
   },
+  // match・say：解説の列に出す短い文（explain 参照）。行末の「'コメント」は除いて調べる。上から順に、最初に合ったものを使う
   dict: {
     instructions: [
-      { names: ['MOVEX'], title: '移動命令（MOVEX）', desc: 'ロボットを教示点まで動作させる基本の命令。1つ1つが教示点に相当する',
-        mods: [
-          { key: 'A', kind: 'kv', label: 'A（アキュラシー）', desc: '内回り動作の精度 1〜8。1P〜8P のように P を付けると内回りせず、教示点で一時停止（位置決め）' },
-          { key: 'AP', kind: 'kv', label: 'AP（アキュラシー・位置決め）', desc: 'MOVEX 変数対応が有効なときの、位置決め付きのアキュラシー' },
-          { key: 'AC', kind: 'kv', label: 'AC（加速度）', desc: '0〜3 の加速度レベル。省略は 0' },
-          { key: 'SM', kind: 'kv', label: 'SM（滑らか）', desc: '0〜3 の滑らかレベル。省略は 0' },
-          { key: 'F', kind: 'flag', label: 'F（ファインモーション）', desc: '有効（オプション機能）' },
-          { key: 'HM', kind: 'flag', label: 'HM（協調）', desc: '協調動作を有効にする' },
-          { keys: ['M1X', 'M1J', 'M1E', 'M2X', 'M2J', 'M2E', 'M3X', 'M3J', 'M3E'], kind: 'flag', label: 'メカニズム指定', desc: 'メカニズム番号と位置の形式。X=直交座標、J=各軸角度、E=エンコーダ値' },
-          { keys: ['P', 'L', 'C1', 'C2', 'LE', 'C1E', 'C2E'], kind: 'flag', label: '補間の種類', desc: 'P=各軸補間、L=直線、C1/C2=円弧（経由点/終点）、LE/C1E/C2E=瞬間ツール座標系の補間' },
-          { re: '(?<![A-Za-z0-9=])(P\\d+)(?![\\w!%])', label: '位置（ポーズ変数）', desc: '教示点。USE n で選んだポーズファイルの番号' },
-          { key: 'S', kind: 'kv', label: 'S（線速度）', desc: '1.0〜5000 mm/s。変数も指定できる（例 S=V16!）' },
-          { key: 'T', kind: 'kv', label: 'T（移動時間）', desc: '0.01〜100 秒' },
-          { key: 'R', kind: 'kv', label: 'R（能力指定）', desc: '1.0〜100 %' },
-          { key: 'D', kind: 'kv', label: 'D（手首姿勢変更速度）', desc: '1〜500 deg/s' },
-          { key: 'H', kind: 'kv', label: 'H（ツール番号）', desc: '1〜32' },
-          { key: 'MS', kind: 'flag', label: 'MS（速度基準指定）', desc: '速度の基準になるメカニズム。記述の最後に書く' },
-          { key: 'CONF', kind: 'kv', label: 'CONF（コンフィグ）', desc: 'ijkl：i=FLIP/NONFLIP、j=ABOVE/BELOW、k=LEFTY/RIGHTY、l=フランジ軸の回転方向' }
-        ] },
-      { names: ['INH'], title: 'INH（FN310）先実行禁止', desc: 'ステップの先実行を止め、内部の実行ステップと実際の実行ステップが一致するまで待つ。信号を取得するタイミングを実際のステップ実行に合わせるために使う' },
-      { names: ['SET'], title: 'SET', desc: '出力信号を ON にする' },
-      { names: ['RESET'], title: 'RESET', desc: '出力信号を OFF にする' },
-      { names: ['USE'], title: 'USE', desc: 'ポーズファイルを選択する（USE 1 ＝ ポーズファイル1）' },
-      { names: ['CALLP'], title: 'CALLP', desc: '番号で指定したプログラムを呼び出す' },
-      { names: ['GOTO'], title: 'GOTO', desc: '*ラベル へ飛ぶ' },
-      { names: ['IF'], title: 'IF … THEN', desc: '条件が成立したとき *ラベル へ飛ぶ' },
-      { names: ['WAITI'], title: 'WAITI', desc: '入力信号を待つ（推定）' },
-      { names: ['SWITCH', 'CASE', 'BREAK', 'ENDS'], title: 'SWITCH 〜 ENDS', desc: '変数の値で分岐する。CASE の中身は BREAK で抜ける' },
-      { names: ['END'], title: 'END', desc: 'プログラムの終わり' }
+      { names: [], title: '移動命令（MOVEX）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,(?:L|LE),\\(', say: '直接書いた座標へ直線補間で移動', mods: NACHI_MOVE_MODS },
+      { names: [], title: '移動命令（MOVEX）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,P,\\(', say: '直接書いた座標へ各軸補間で移動', mods: NACHI_MOVE_MODS },
+      { names: [], title: '移動命令（MOVEX）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,(?:L|LE),([^,(]+)', say: '{1} へ直線補間で移動', mods: NACHI_MOVE_MODS },
+      { names: [], title: '移動命令（MOVEX）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,P,([^,(]+)', say: '{1} へ各軸補間で移動', mods: NACHI_MOVE_MODS },
+      { names: [], title: '移動命令（MOVEX・円弧）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,(?:C1|C1E),([^,(]+)', say: '{1} を通って円弧補間で移動（経由点）', mods: NACHI_MOVE_MODS },
+      { names: [], title: '移動命令（MOVEX・円弧）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b.*?,(?:C2|C2E),([^,(]+)', say: '{1} へ円弧補間で移動（終点）', mods: NACHI_MOVE_MODS },
+      { names: ['MOVEX'], title: '移動命令（MOVEX）', desc: NACHI_MOVE_DESC, match: '^MOVEX\\b', say: '移動', mods: NACHI_MOVE_MODS },
+      { names: ['INH'], title: 'INH（FN310）先実行禁止', desc: 'ステップの先実行を止め、内部の実行ステップと実際の実行ステップが一致するまで待つ。信号を取得するタイミングを実際のステップ実行に合わせるために使う', match: '^INH\\b', say: '先読みを止めて、実際の動きに合わせる' },
+      { names: ['SET'], title: 'SET', desc: '出力信号を ON にする', match: '^SET\\s+(\\S+)$', say: '{1} を ON にする' },
+      { names: ['RESET'], title: 'RESET', desc: '出力信号を OFF にする', match: '^RESET\\s+(\\S+)$', say: '{1} を OFF にする' },
+      { names: ['WAITI'], title: 'WAITI', desc: '入力信号が ON になるまで、ロボットを止めて待つ', match: '^WAITI\\s+(\\S+)$', say: '{1} が ON になるまで待つ' },
+      { names: ['WAITJ'], title: 'WAITJ', desc: '入力信号が OFF になるまで、ロボットを止めて待つ', match: '^WAITJ\\s+(\\S+)$', say: '{1} が OFF になるまで待つ' },
+      { names: ['WAIT'], title: 'WAIT（時間付きの入力待ち）', desc: '時間が過ぎても入らないと、退避先のステップへ飛ぶ（FN552）', match: '^WAIT\\s+([^,]+?)\\s*,\\s*([^,]+?)\\s*,\\s*(\\S+)$', say: '{1} を待つ（最大 {2} 秒。時間切れならステップ {3} へ）' },
+      { names: ['DELAY'], title: 'DELAY（時間待ち）', desc: '0〜60.0 秒（FN50）', match: '^DELAY\\s+(\\S+)$', say: '{1} 秒待つ' },
+      { names: ['USE'], title: 'USE', desc: 'ポーズファイルを選択する（USE 1 ＝ ポーズファイル1）', match: '^USE\\s+(\\S+)$', say: 'ポーズファイル {1} を使う' },
+      { names: ['CALLP'], title: 'CALLP', desc: '番号で指定したプログラムを呼び出す。呼び出し先の END で戻ってくる', match: '^CALLP\\s+(\\S+)$', say: 'プログラム {1} を呼び出す' },
+      { names: ['GOTO'], title: 'GOTO', desc: '*ラベル へ飛ぶ', match: '^GOTO\\s+(\\S+)$', say: '{1} へ飛ぶ' },
+      { names: ['GOSUB'], title: 'GOSUB', desc: '*ラベル の行を呼び出す。RETURN で次の行に戻ってくる', match: '^GOSUB\\s+(\\S+)$', say: '{1} を呼び出す（RETURN で戻る）' },
+      { names: ['RETURN'], title: 'RETURN', desc: '', match: '^RETURN\\b', say: 'GOSUB の次の行へ戻る' },
+      { names: [], title: 'IF … THEN（1行）', desc: '条件が成立したとき *ラベル へ飛ぶ。ELSE があれば、成立しないときはそちらへ', match: '^IF\\s+(.+?)\\s+THEN\\s+(\\*\\S+)\\s+ELSE\\s+(\\*\\S+)$', say: '{1} なら {2} へ、そうでなければ {3} へ飛ぶ' },
+      { names: [], title: 'IF … THEN（1行）', desc: '条件が成立したとき *ラベル へ飛ぶ', match: '^IF\\s+(.+?)\\s+THEN\\s+(\\*\\S+)$', say: '{1} なら {2} へ飛ぶ' },
+      { names: ['IF'], title: 'IF 〜 ENDIF', desc: '条件が成立したときだけ、ブロックの中を実行する（THEN は付けない。入れ子は4段まで）', match: '^IF\\s+(.+)$', say: '{1} なら、ENDIF（または ELSE）までを実行' },
+      { names: ['ELSEIF'], title: 'ELSEIF', desc: '', match: '^ELSEIF\\s+(.+)$', say: 'そうでなくて {1} なら、ここから実行' },
+      { names: ['ELSE'], title: 'ELSE', desc: 'IF〜ENDIF の中の「そうでないとき」の部分', match: '^ELSE$', say: 'IF の条件が成立しなかったときは、ここから実行' },
+      { names: ['ENDIF'], title: 'ENDIF', desc: '', match: '^ENDIF$', say: 'IF のブロックの終わり' },
+      { names: ['WHILE'], title: 'WHILE 〜 ENDW', desc: '入れ子は4段まで', match: '^WHILE\\s+(.+)$', say: '{1} の間、ENDW までをくり返す' },
+      { names: ['ENDW'], title: 'ENDW', desc: '', match: '^ENDW$', say: 'WHILE のくり返しの終わり' },
+      { names: ['SWITCH'], title: 'SWITCH 〜 ENDS', desc: '変数の値で分岐する。CASE の中身は BREAK で抜ける', match: '^SWITCH\\s+(.+)$', say: '{1} の値で分岐する' },
+      { names: ['CASE'], title: 'CASE', desc: 'SWITCH の値ごとの行き先', match: '^CASE\\s+(.+)$', say: '値が {1} のとき' },
+      { names: ['DEFAULT'], title: 'DEFAULT', desc: '', match: '^DEFAULT$', say: 'どの CASE にも合わないとき' },
+      { names: ['BREAK'], title: 'BREAK', desc: '', match: '^BREAK$', say: 'SWITCH を抜ける' },
+      { names: ['ENDS'], title: 'ENDS', desc: '', match: '^ENDS$', say: 'SWITCH の終わり' },
+      { names: [], title: '変数に代入', desc: 'V…% は整数、V…! は実数、V…$ は文字列の変数', match: '^([VL]\\d+[%!$]?)\\s*=\\s*(.+)$', say: '{1} に {2} を入れる' },
+      { names: [], title: 'ラベル', desc: 'GOTO・GOSUB・IF の飛び先。この行自体は何もしない', match: '^\\*(\\S+)$', say: 'ラベル {1}（飛び先の目印）' },
+      { names: ['END'], title: 'END', desc: 'プログラムの終わり', match: '^END$', say: 'プログラムの終わり（呼び出し元があれば戻る）' }
     ]
   }
 };
@@ -1178,6 +1206,7 @@ function rowHtml(prog, ln, i, sel, fx, marks, ex){
 // FANUC はカナの命令を英語に直し、末尾の「;」を除いた文で match を調べる（names と付加項目は元の文のまま）。
 function exText(prog, ln){
   let s = ln.text.trim();
+  const tr = compile(prog.prof).hl.trail; if (tr) s = s.replace(tr, '').trim();   // 行末のコメント（NACHI の「'…」など）は除く
   if (prog.struct === 'fanuc-ls') s = s.replace(/;\s*$/, '').replace(FX_JP_RE, (m) => FX_JP_MAP.get(m)).replace(/\s+/g, ' ').trim();
   return s;
 }
