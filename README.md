@@ -15,9 +15,18 @@
 - **演算や条件**は、変数の種類を選んで組み立てる式で入力します。
 - **SequenNyar で作ったフロー**を読み込み、各メーカーの書き方で表示・書き出しできます。
 
+## ファイル（.tpnyar）
+
+俺のアプリ（Ore-Apps）共通の保存形式です。中身は ZIP で、どのアプリのデータかを示す札（`mimetype`）と、データ本体（`manifest.json`）が入っています。読み書きの部品は `app/nyar.js` で、どのアプリも同じものを使っています。
+
+- **メモ**（`プログラム名.memo.tpnyar`）・**メーカー定義**（`ID.maker.tpnyar`）・**SequenNyar から書き出したフロー**（`….flow.tpnyar`）は、どれも `.tpnyar` です。中身で見分けます。インストールすれば、ダブルクリックで開けます。
+- SequenNyar のメーカー設定（`.sqnyar`）は、「メーカー設定」→「SequenNyar のメーカー設定を読み込む」で読めます。
+- 以前の `.memo.json`・`.tpn-maker.json`・`.flow.json` も、そのまま読めます。
+- プログラムのファイル（`.LS`・`.JBI` など）は、これまでどおりです。
+
 ## 作り方（開発者向け）
 
-- ビルドは不要です。アプリ本体は `app/index.html` の1ファイル。
+- ビルドは不要です。アプリ本体は `app/index.html`、ファイルの読み書きは `app/nyar.js`（全アプリ共通）。
 - 手元で確認: `py -m http.server 8080 --directory app` → http://localhost:8080/
 - 公開（Cloudflare）: `npx wrangler deploy`（`app/` を配信）
 - 中身を変えたら、`app/sw.js` の `VERSION` を上げてください（オフライン用の保存が入れ替わります）。

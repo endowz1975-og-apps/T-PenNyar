@@ -296,7 +296,7 @@ dialog.float#vr-dlg{width:min(820px,96vw);height:min(560px,80vh);right:72px;top:
   <span id="opts"></span>
   <button class="btn" id="flow-open" title="SequenNyar から書き出したフロー（共通の命令列）を、メーカーの形で表示します">フローを開く</button>
   <input type="file" id="flow-file" accept=".json,application/json" hidden>
-  <button class="btn" id="ex-open" title="各行の右に、命令の説明と自分のメモを並べます。メモは「プログラム名.memo.json」に保存します（プログラムのファイルは変えません）">解説</button>
+  <button class="btn" id="ex-open" title="各行の右に、命令の説明と自分のメモを並べます。メモは「プログラム名.memo.tpnyar」に保存します（プログラムのファイルは変えません）">解説</button>
   <input type="file" id="memo-file" accept=".json,application/json" multiple hidden>
   <button class="btn" id="run-open" title="FANUC・安川のプログラムを1行ずつ実行して、信号・レジスタ・変数の変化を見ます（動きは再現しません）">実行</button>
   <button class="btn" id="cmp-open" title="2つのプログラムを左右に並べて、変わった所を探します">比較</button>
@@ -399,6 +399,7 @@ dialog.float#vr-dlg{width:min(820px,96vw);height:min(560px,80vh);right:72px;top:
   <input type="file" id="pm-sqfile" accept=".json,application/json" hidden>
 </dialog>
 
+<script src="nyar.js"></script>
 <script>
 /*ENGINE_START*/
 // ============ 読み込み・表示のエンジン（画面に依存しない部分） ============
@@ -3362,7 +3363,7 @@ function setSel(i, scroll){
 
 // ============ 解説の列とメモ ============
 // 各行の右に、自動の説明（explain の say）と、自分で書くメモを並べる。
-// メモは行（ln.memo）に持ち、「プログラム名.memo.json」に保存する。プログラムのファイルには書かない。
+// メモは行（ln.memo）に持ち、「プログラム名.memo.tpnyar」に保存する（以前の .memo.json も読める）。プログラムのファイルには書かない。
 // 行の番号ではなく「行の中身」で結び付けるので、行を足したり消したりしても、なるべくずれない。
 state.ex = { on: false, auto: true, memo: true };
 try { Object.assign(state.ex, JSON.parse(localStorage.getItem('tpn-ex') || '{}')); } catch (e) {}
@@ -3387,7 +3388,7 @@ function exBarHtml(p){
   const ck = (k, label) => '<label><input type="checkbox" data-exo="' + k + '"' + (o[k] ? ' checked' : '') + '> ' + label + '</label>';
   return '<div class="tb exbar">' + ck('auto', '自動の説明') + ck('memo', 'メモ') + '<span class="sp"></span>' +
     '<span class="cnt">メモ ' + n + ' 件' + (lost ? '（合う行がないもの ' + lost + ' 件）' : '') + '</span>' + (p.memoDirty ? '<span class="dirty">未保存</span>' : '') +
-    '<button class="tb-b" data-memo="open" title="プログラム名.memo.json を開きます">メモを開く</button>' +
+    '<button class="tb-b" data-memo="open" title="プログラム名.memo.tpnyar（以前の .memo.json も）を開きます">メモを開く</button>' +
     '<button class="tb-b" data-memo="save" title="メモを「' + escA(memoFileName(p)) + '」に保存します">メモを保存</button></div>';
 }
 function exBarUpdate(p){ const b = document.querySelector('#screen .exbar'); if (b) b.outerHTML = exBarHtml(p); }
@@ -3430,7 +3431,7 @@ function memoEdit(i){
 
 // ---- メモのファイル（tpn-memo/1） ----
 const memoKey = (t) => String(t).trim().replace(/\s+/g, ' ');
-const memoFileName = (p) => baseOf(p.fname) + '.memo.json';
+const memoFileName = (p) => baseOf(p.fname) + '.memo' + Nyar.ext(NYAR_APP);
 // 同じ中身の行が何行もあるときは、何番目か（nth）も残す
 function memoNotes(p){
   const seen = {}, out = [];
@@ -3456,19 +3457,19 @@ const memoDoc = (p) => ({ format: 'tpn-memo/1', app: 'T-PenNyar', program: p.nam
 // Chrome・Edge は保存先を選べる（2回目からは同じファイルに上書き）。ほかのブラウザはダウンロード
 async function memoSave(p){
   if (!p) return;
-  const text = JSON.stringify(memoDoc(p), null, 2), name = memoFileName(p);
+  const blob = await Nyar.build(NYAR_APP, memoDoc(p)), name = memoFileName(p);
   let where = name;
   if (window.showSaveFilePicker) {
     try {
-      const h = p.memoHandle || await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'T-PenNyar のメモ', accept: { 'application/json': ['.json'] } }] });
-      const w = await h.createWritable(); await w.write(text); await w.close(); p.memoHandle = h; where = h.name;
-    } catch (e) { if (e && e.name === 'AbortError') return; p.memoHandle = null; download(name, text); where = name + '（ダウンロード）'; }
-  } else { download(name, text); where = name + '（ダウンロード）'; }
+      const h = p.memoHandle || await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'T-PenNyar のメモ', accept: { [Nyar.type(NYAR_APP)]: [Nyar.ext(NYAR_APP)] } }] });
+      const w = await h.createWritable(); await w.write(blob); await w.close(); p.memoHandle = h; where = h.name;
+    } catch (e) { if (e && e.name === 'AbortError') return; p.memoHandle = null; Nyar.save(name, blob); where = name + '（ダウンロード）'; }
+  } else { Nyar.save(name, blob); where = name + '（ダウンロード）'; }
   p.memoDirty = false; exBarUpdate(p);
   toast('メモを ' + memoNotes(p).length + ' 件保存しました：' + where);
 }
 const memoFor = (o, fname, p) => {
-  const keys = [o.file, o.program, String(fname || '').replace(/\.memo\.json$/i, '')].filter(Boolean).map(normName);
+  const keys = [o.file, o.program, String(fname || '').replace(/\.memo\.(json|tpnyar)$/i, '')].filter(Boolean).map(normName);
   return keys.includes(normName(p.fname)) || (!!p.name && keys.includes(normName(p.name)));
 };
 function memoAttach(p, o, fname){
@@ -3694,7 +3695,32 @@ function flowCard(p){
     (p.warnings && p.warnings.length ? '<div class="card"><h2>書き換えの注意（' + p.warnings.length + '件）</h2><ul style="margin:4px 0 0 16px;padding:0;font-size:12px;color:var(--text-dim)">' + p.warnings.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '');
 }
 
-async function handleFiles(files){ let vr = false; for (const f of files) { if (/\.tp$/i.test(f.name)) { await addTp(f.name, await f.arrayBuffer()); } else if (vrIsFile(f.name)) { vr = vrLoad(f.name, await f.arrayBuffer()) || vr; } else addProgram(f.name, await f.arrayBuffer()); } if (vr) window.vrOpenDialog(); }
+// ---- Ore-Apps 共通の Nyar 形式（nyar.js）----
+// T-PenNyar のファイル（.tpnyar：フロー・メモ・メーカー定義）と、SequenNyar のメーカー設定（.sqnyar）を読む。以前の .json は addProgram が読む
+const NYAR_APP = 'tpennyar';
+for (const id of ['flow-file', 'memo-file', 'pm-file']) $('#' + id).accept = Nyar.accept(NYAR_APP, '.json', 'application/json');
+$('#pm-sqfile').accept = Nyar.accept('sequennyar', '.json', 'application/json');
+// ZIP でなければ null。T-PenNyar・SequenNyar 以外のアプリのファイルは Nyar.OtherApp を投げる
+async function readNyar(f){ const n = await Nyar.read(f, [NYAR_APP, 'sequennyar']); return n && { app: n.app, obj: JSON.parse(n.manifest) }; }
+// Nyar のファイルなら開いて true、そうでなければ false（ほかの読み方に回す）
+async function openNyar(f){
+  let r;
+  try { r = await readNyar(f); }
+  catch (e) { if (Nyar.isOtherApp(e)) Nyar.showOtherApp(e); else toast(f.name + ' は読めませんでした（壊れているか、形式が違います）。'); return true; }
+  if (!r) return false;
+  const o = r.obj;
+  if (r.app === 'sequennyar') {   // SequenNyar のメーカー設定は、メーカー設定の画面で読み込む。それ以外（すべて保存など）は SequenNyar のもの
+    if (o && o.kind === 'vendors') { if (!$('#pm').open) $('#pm').showModal(); pmBack(); pmImportSequenNyar(o); return true; }
+    Nyar.showOtherApp({ app: 'sequennyar', fileName: f.name }); return true;
+  }
+  if (o && o.format === 'tpn-flow/1') { addFlow(o, f.name); return true; }
+  if (o && o.format === 'tpn-memo/1') { memoLoad(o, f.name); return true; }
+  if (o && typeof o === 'object' && o.id && o.structure) { if (!$('#pm').open) $('#pm').showModal(); pmBack(); editingId = null; pmEdit(o); toast('メーカー定義を読み込みました。内容を確かめて保存してください。'); return true; }
+  toast(f.name + ' は、T-PenNyar で開けるファイルではありません。'); return true;
+}
+// インストールしたアプリで .tpnyar をダブルクリックしたとき：「ファイルを開く」と同じ
+if ("launchQueue" in window) launchQueue.setConsumer(async (p) => { if (p.files && p.files.length) handleFiles(await Promise.all(p.files.map((h) => h.getFile()))); });
+async function handleFiles(files){ let vr = false; for (const f of files) { if (await openNyar(f)) continue; if (/\.tp$/i.test(f.name)) { await addTp(f.name, await f.arrayBuffer()); } else if (vrIsFile(f.name)) { vr = vrLoad(f.name, await f.arrayBuffer()) || vr; } else addProgram(f.name, await f.arrayBuffer()); } if (vr) window.vrOpenDialog(); }
 
 // ---- メーカー設定 ----
 let editingId = null;
@@ -3811,7 +3837,7 @@ function pmAction(act, id){
         blockOpen: [], blockMid: [], blockClose: [], tokens: [{ letters: 'I, O', cls: 'c-io', style: 'n' }, { letters: 'V', cls: 'c-var', style: 'typed' }] },
       dict: { instructions: [{ names: ['MOVE'], title: '移動命令', desc: 'ロボットを動かす', cls: 'c-mv', mods: [{ keys: ['S'], kind: 'kv', label: 'S（速度）', desc: '移動の速度' }] },
         { names: ['GOTO'], title: 'GOTO', desc: '*ラベル へ飛ぶ', cls: 'c-fl', mods: [] }] } }));
-  } else if (act === 'export') download(id + '.tpn-maker.json', JSON.stringify(stripBuiltin(find(id)), null, 2));
+  } else if (act === 'export') Nyar.build(NYAR_APP, stripBuiltin(find(id))).then((b) => Nyar.save(id + '.maker' + Nyar.ext(NYAR_APP), b));
   else if (act === 'del') { if (confirm('この定義を削除しますか？')) { USER_PROFILES = USER_PROFILES.filter((p) => p.id !== id); saveProfiles(); pmList(); } }
   else if (act === 'import') $('#pm-file').click();
   else if (act === 'sqimport') $('#pm-sqfile').click();
@@ -3900,8 +3926,17 @@ $('#pm-form').addEventListener('change', (e) => {
   const b = e.target.dataset && e.target.dataset.b; if (!b || !pmWork) return;
   setp(pmWork, b, e.target.dataset.list ? splitList(e.target.value) : e.target.value);
 });
-$('#pm-sqfile').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { pmImportSequenNyar(JSON.parse(await f.text())); } catch (err) { toast('JSON として読めません'); } });
-$('#pm-file').addEventListener('change', async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; editingId = null; try { pmEdit(JSON.parse(await f.text())); } catch (err) { toast('JSON として読めません'); } });
+// メーカー定義（.tpnyar・以前の .json）と SequenNyar のメーカー設定（.sqnyar・以前の .json）を読む。札で見分ける
+async function pmImportFile(f, sq){
+  let o, app = null;
+  try { const r = await readNyar(f); if (r) { app = r.app; o = r.obj; } else o = JSON.parse(await f.text()); }
+  catch (err) { if (Nyar.isOtherApp(err)) Nyar.showOtherApp(err); else toast('読めませんでした（' + f.name + '）'); return; }
+  if (app === 'sequennyar' || (app === null && sq)) return pmImportSequenNyar(o);
+  if (o && (o.format === 'tpn-flow/1' || o.format === 'tpn-memo/1')) return toast('これはメーカー定義ではなく' + (o.format === 'tpn-flow/1' ? 'フロー' : 'メモ') + 'です。「ファイルを開く」で開いてください。');
+  editingId = null; pmEdit(o);
+}
+$('#pm-sqfile').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) pmImportFile(f, true); });
+$('#pm-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) pmImportFile(f, false); });
 
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
@@ -4650,7 +4685,7 @@ async function openFolder(list){
   const names = [], progs = [], memos = [], stem = (p) => p.replace(/\.[^./]*$/, '').toLowerCase(), hasLs = new Set();
   for (const e of list.slice().sort(byPath)) {
     const n = e.file.name; if (/^-bck/i.test(n)) continue;   // コントローラの編集用の一時ファイル
-    if (/\.memo\.json$/i.test(n)) memos.push(e);
+    if (/\.memo\.(json|tpnyar)$/i.test(n)) memos.push(e);
     else if (/^(numreg|posreg)\.vr$/i.test(n) || /^diocfgsv\.io$/i.test(n)) names.push(e);
     else if (/^(ioname|varname)\.dat$/i.test(n)) names.push(e);
     else if (/\.(ls|jbi|tp|\d{3})$/i.test(n)) { progs.push(e); if (/\.ls$/i.test(n)) hasLs.add(stem(e.path)); }
@@ -4671,7 +4706,7 @@ async function openFolder(list){
       if (vrIsFile(k)) vrLoad(e.file.name, buf); else addProgram(e.file.name, buf);
     }
     for (const e of memos) {   // メモは先に読んでおき、対応するプログラムを開いたときに付ける（memoOnOpen）
-      try { addProgram(e.file.name, await e.file.arrayBuffer()); } catch (x) { msgs.push(e.path + ' を読めませんでした。'); }
+      try { if (!(await openNyar(e.file))) addProgram(e.file.name, await e.file.arrayBuffer()); } catch (x) { msgs.push(e.path + ' を読めませんでした。'); }
     }
     for (const e of load) {
       try {
